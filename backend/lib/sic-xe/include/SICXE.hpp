@@ -62,6 +62,8 @@ private:
     void tick_timer();
     std::uint32_t m_timerBase = 1;
     bool m_idleAnnounced = false;
+    // Device signals as (instructions executed when it arrived, PEND bit), for Step Back.
+    std::vector<std::pair<std::size_t, std::uint32_t>> m_signals;
 
     void load_hex_dump(const std::string& content);
 

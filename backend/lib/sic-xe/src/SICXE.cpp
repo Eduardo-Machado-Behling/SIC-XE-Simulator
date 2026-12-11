@@ -104,6 +104,7 @@ void SICXE::reset() {
 // masked: a bare machine with no operating system, so programs that never touch SW run as before.
 void SICXE::initialize_registers() {
     m_idleAnnounced = false;
+    m_signals.clear();
     for (auto& r : m_info.registers) {
         if (r.name == "PC")
             m_registerAccessor.write("PC", Word(m_programStart).to_bytes());
@@ -167,7 +168,11 @@ std::uint32_t SICXE::register_value(const char* name) const {
 }
 
 std::uint32_t SICXE::raise_io(std::uint8_t device) {
-    const std::uint32_t pending = register_value("PEND") | interrupts::pend_io(device >> 4);
+    const std::uint32_t bit = interrupts::pend_io(device >> 4);
+    // Step Back puts this signal back when it undoes the instruction the signal arrived after: a
+    // device does not un-signal because the user stepped back.
+    m_signals.push_back({m_devices.executed, bit});
+    const std::uint32_t pending = register_value("PEND") | bit;
     if (pending != register_value("PEND"))
         m_registerAccessor.write("PEND", Word(pending).to_bytes());
     return pending;
@@ -548,5 +553,20 @@ void SICXE::instruction_undone() {
         m_devices.consumed.pop_back();
     }
     m_halted = false;
+    m_idleAnnounced = false;
+
+    // The events undone included the PEND writes of device signals that arrived after that instruction;
+    // PEND is back to its value before it, so OR those signals in again. They now arrived before the
+    // instruction that will run next.
+    std::uint32_t signals = 0;
+    for (auto& [index, bit] : m_signals) {
+        if (index == m_devices.executed + 1) {
+            signals |= bit;
+            index = m_devices.executed;
+        }
+    }
+    if (signals != 0 && (register_value("PEND") | signals) != register_value("PEND"))
+        m_registerAccessor.write("PEND", Word(register_value("PEND") | signals).to_bytes());
+
     fetch_for_debugger(Word::from_bytes(m_registerAccessor.read("PC")).as_unsigned(), /*preview=*/true);
 }

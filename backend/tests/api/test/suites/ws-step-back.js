@@ -99,5 +99,28 @@ export default function wsStepBack(ctx) {
         client.close();
       }
     });
+
+    it('keeps a device signal that arrived after the instruction it undoes', async () => {
+      const program = [
+        'PROG START 0', ' LPS ENAB', 'NEXT LDA #1', ' LDA #2', ' HALT', 'ENAB WORD 0x801000', ' WORD NEXT',
+        ' RESB 24', ' ORG 0x190', ' WORD 0x800000', ' WORD HAND', ' ORG 0x200', 'HAND HALT', ' END PROG', '',
+      ].join('\n');
+      const client = await openLoaded(ctx, program);
+      try {
+        await client.command('step 2');                              // LPS, LDA #1
+        await client.command('interrupt 10');
+        const back = await client.command('back');
+        assert.ok(back.result, JSON.stringify(back));
+        const pend = back.result.filter((event) => event.type === 'RegisterWrite' && event.name === 'PEND').at(-1);
+        assert.deepEqual(pend.value, [0, 2, 0], 'channel 1 is pending again after the step back');
+
+        const step = await client.command('step');
+        const taken = step.result.find((event) => event.type === 'InterruptTaken');
+        assert.equal(taken.class, 4);
+        assert.equal(step.result.filter((event) => event.type === 'InstructionExecuted').length, 0);
+      } finally {
+        client.close();
+      }
+    });
   });
 }

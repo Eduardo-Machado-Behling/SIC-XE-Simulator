@@ -1076,6 +1076,127 @@ TEST(raise_io_reports_the_pending_set) {
   CHECK(m.arch.raise_io(0x12) == (0x200u | 0x800000u));  // the same channel coalesces
 }
 
+
+// ---------------------------------------------------------------------------
+// Interrupts, part 4: Step Back and breakpoints across interrupt entries.
+static const char* IO_PROGRAM = R"(PROG START 0
+ LPS ENAB
+NEXT LDA #1
+ LDA #2
+ HALT
+ENAB WORD 0x801000
+ WORD NEXT
+ RESB 24
+ ORG 0x190
+ WORD 0x800000
+ WORD HAND
+ ORG 0x200
+HAND LDA #9
+ HALT
+ END PROG
+)";
+
+TEST(step_back_undoes_entry_with_instruction) {
+  Machine m;
+  std::string s = R"(PROG START 0
+ LPS ENAB
+NEXT LDA #5
+ SVC 3
+AFTER HALT
+ENAB WORD 0x80F000
+ WORD NEXT
+ RESB 24
+ ORG 0x100
+ WORD 0x800000
+ WORD HANDLER
+ ORG 0x200
+HANDLER LPS 0x106
+ END PROG
+)";
+  m.arch.load_file(s);
+  const std::size_t floor = m.events.cursor();
+  CHECK(m.arch.step(2) == 2);                        // LPS, LDA
+  const auto swBefore = bytesOf(m, "SW");
+  const auto pcBefore = reg(m, "PC");
+  const auto workArea = memoryHex(m, 0x106, 30);
+  CHECK(m.arch.step(1) == 1);                        // SVC, and the entry that follows it
+  CHECK(reg(m, "PC") == 0x200);
+  CHECK(memoryHex(m, 0x106, 30) != workArea);        // the old SW, PC and registers are stored
+
+  bool ok = false;
+  stepBack(m, floor, ok);                            // undoes the SVC and its entry together
+  CHECK(ok);
+  CHECK(bytesOf(m, "SW") == swBefore);
+  CHECK(reg(m, "PC") == pcBefore);
+  CHECK(reg(m, "A") == 5);
+  CHECK(memoryHex(m, 0x106, 30) == workArea);
+  CHECK(reg(m, "PEND") == 0);
+
+  CHECK(m.arch.step(1) == 1);                        // the SVC runs and is taken again
+  CHECK(reg(m, "PC") == 0x200);
+}
+
+TEST(step_back_keeps_external_signal) {
+  Machine m; std::string s = IO_PROGRAM; m.arch.load_file(s);
+  const std::size_t floor = m.events.cursor();
+  CHECK(m.arch.step(2) == 2);                        // LPS (class IV unmasked), LDA #1
+  m.arch.raise_io(0x10);
+  bool ok = false;
+  stepBack(m, floor, ok);                            // undoes LDA #1, and the raise with it...
+  CHECK(ok);
+  CHECK(reg(m, "A") == 0);
+  CHECK(reg(m, "PEND") == 0x200);                    // ...but the signal is still pending
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(1) == 0);                        // the entry only
+  CHECK(interruptsIn(m.events.events_since(from)).size() == 1);
+  CHECK(reg(m, "PC") == 0x200);
+  CHECK(reg(m, "PEND") == 0);
+}
+
+TEST(step_back_over_a_signal_raised_before_the_instruction_keeps_it_undone) {
+  Machine m; std::string s = IO_PROGRAM; m.arch.load_file(s);
+  const std::size_t floor = m.events.cursor();
+  CHECK(m.arch.step(1) == 1);                        // LPS
+  m.arch.raise_io(0x10);                             // raised before LDA #1: the entry comes first
+  CHECK(m.arch.step(1) == 0);                        // entry
+  CHECK(m.arch.step(1) == 1);                        // the handler's LDA #9
+  bool ok = false;
+  stepBack(m, floor, ok);                            // undo LDA #9
+  CHECK(ok);
+  CHECK(reg(m, "PC") == 0x200);
+  CHECK(reg(m, "PEND") == 0);                        // the entry consumed the signal, still consumed
+}
+
+// Source lines of IO_PROGRAM: HAND is line 13.
+TEST(breakpoint_on_handler_first_line) {
+  Machine m; std::string s = IO_PROGRAM; m.arch.load_file(s);
+  CHECK(breakpointsAt(m, "", {13}) == std::vector<std::uint32_t>{0x200});
+  CHECK(m.arch.step(1) == 1);                        // LPS
+  m.arch.raise_io(0x10);
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(10) == 0);                       // the entry, then the breakpoint on the handler
+  const nlohmann::json ev = m.events.events_since(from);
+  CHECK(interruptsIn(ev).size() == 1);
+  const nlohmann::json* hit = firstEvent(ev, "BreakpointHit");
+  CHECK(hit != nullptr && (*hit)["address"] == 0x200);
+  CHECK(m.arch.step(10) == 2);                       // continuing runs the handler
+}
+
+TEST(single_step_takes_only_the_entry) {
+  Machine m; std::string s = IO_PROGRAM; m.arch.load_file(s);
+  CHECK(m.arch.step(1) == 1);                        // LPS
+  m.arch.raise_io(0x10);
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(1) == 0);
+  const nlohmann::json ev = m.events.events_since(from);
+  CHECK(interruptsIn(ev).size() == 1);
+  CHECK(countEvents(ev, "InstructionExecuted") == 0);
+  CHECK(reg(m, "PC") == 0x200);
+  const nlohmann::json* preview = nullptr;
+  for (const auto& event : ev) if (event["type"] == "InstructionFetched") preview = &event;
+  CHECK(preview != nullptr && (*preview)["address"] == 0x200 && (*preview)["preview"] == true);
+}
+
 int main(int argc, char** argv) {
   if (argc > 2) {
     std::fprintf(stderr, "Usage: %s [test_case]\n", argv[0]);
