@@ -13,8 +13,6 @@ void EventManager::execute(std::unique_ptr<IEvent> event) {
         throw std::invalid_argument("EventManager cannot execute a null event");
     }
 
-    m_history.reserve(m_history.size() + 1);
-    m_execution_order.reserve(m_execution_order.size() + 1);
     event->commit(m_state);
 
     // Keep every event in the append-only log. A new command after undo

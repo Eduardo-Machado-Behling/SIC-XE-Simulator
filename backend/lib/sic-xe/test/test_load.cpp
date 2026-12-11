@@ -142,7 +142,7 @@ TEST(lda_addressing_modes) {
     m.registerAccessor.write("PC", Word(c.at).to_bytes());
     m.registerAccessor.write("X", Word(c.x).to_bytes());
     m.registerAccessor.write("B", Word(c.b).to_bytes());
-    m.arch.step();
+    m.arch.step(1);
     const std::uint32_t a = Word::from_bytes(m.registerAccessor.read("A")).as_unsigned();
     if (a != 0x123456) std::printf("  (%s: A = 0x%06X)\n", c.name, a);
     CHECK(a == 0x123456);
@@ -150,7 +150,7 @@ TEST(lda_addressing_modes) {
 
   Machine m;  // immediate: the operand is the displacement itself
   m.memory.write(0, {0x01, 0x00, 0x2A});
-  m.arch.step();
+  m.arch.step(1);
   CHECK(Word::from_bytes(m.registerAccessor.read("A")).as_unsigned() == 42);
 }
 
@@ -289,7 +289,7 @@ TEST(reset_after_relocated_load) {
 TEST(fetch_reports_source_file) {
   Machine m;
   m.arch.load_files(twoFiles(), 0x1000);
-  m.arch.step();  // +JSUB SUBB: PC moves into sub.asm
+  m.arch.step(1);  // +JSUB SUBB: PC moves into sub.asm
   const nlohmann::json events = m.events.events_since(0);
   const nlohmann::json* last = nullptr;
   for (const auto& event : events) if (event["type"] == "InstructionFetched" && event.contains("preview")) last = &event;
@@ -316,6 +316,36 @@ TEST(hex_dump_cannot_be_linked) {
   try { m.arch.load_files({{"main.asm", MAIN_SOURCE}, {"dump.hex", ";hex\n4F0000\n"}}, 0); }
   catch (const std::exception& e) { message = e.what(); }
   CHECK(contains(message, "a hex dump cannot be linked"));
+}
+
+
+static int countEvents(const nlohmann::json& events, const char* type) {
+  int n = 0;
+  for (const auto& event : events) if (event["type"] == type) ++n;
+  return n;
+}
+
+// ---------------------------------------------------------------------------
+// step(count): a batch of instructions that stops after HALT.
+TEST(step_count_stops_at_halt) {
+  Machine m;
+  std::string src = "PROG START 0\n LDA #1\n ADD #2\n HALT\n END PROG\n";
+  m.arch.load_file(src);
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(10) == 3);                       // LDA, ADD, HALT, then stops
+  const nlohmann::json ev = m.events.events_since(from);
+  CHECK(countEvents(ev, "ProgramHalted") == 1);
+  CHECK(Word::from_bytes(m.registerAccessor.read("A")).as_unsigned() == 3);
+  const std::size_t after = m.events.size();
+  CHECK(m.arch.step(5) == 0);                        // halted: nothing runs, no events
+  CHECK(m.events.size() == after);
+}
+
+TEST(step_count_runs_exactly_n) {
+  Machine m;
+  std::string src = "PROG START 0\nLOOP J LOOP\n END PROG\n";
+  m.arch.load_file(src);
+  CHECK(m.arch.step(250) == 250);
 }
 
 int main(int argc, char** argv) {

@@ -17,7 +17,7 @@ public:
 
     void reset() override;
     void clear() override;
-    void step() override;
+    std::size_t step(std::size_t count) override;
 
     std::vector<ExecutionEvent> consume_events() override;
     std::vector<ExecutionEvent> load_file(std::string& content) override;

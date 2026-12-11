@@ -101,7 +101,7 @@ EventBatch Simulator::clear() {
     return {from, to, m_eventManager.events_since(from)};
 }
 
-EventBatch Simulator::step() {
+EventBatch Simulator::step(std::size_t count) {
     IArchitecture* arch = m_architectureManager.get();
 
     if (!arch) {
@@ -109,7 +109,7 @@ EventBatch Simulator::step() {
     }
 
     const std::size_t from = m_eventManager.size();
-    arch->step();
+    arch->step(count);
     arch->consume_events(); // Drain legacy notifications during migration.
 
     const std::size_t to = m_eventManager.size();

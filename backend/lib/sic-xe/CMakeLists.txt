@@ -265,6 +265,8 @@ if(BUILD_TESTING)
         add_sicxe_load_test(fetch_reports_source_file "multi-file.fetch-source-file")
         add_sicxe_load_test(link_error_leaves_memory_untouched "multi-file.link-error-leaves-memory")
         add_sicxe_load_test(hex_dump_cannot_be_linked "multi-file.hex-dump-cannot-be-linked")
+        add_sicxe_load_test(step_count_stops_at_halt "step-count.stops-at-halt")
+        add_sicxe_load_test(step_count_runs_exactly_n "step-count.runs-exactly-n")
 
         add_sicxe_test(code_memory_is_sparse_and_merges "code-memory.sparse-segment-merging")
         add_sicxe_test(spec_example_style_program "assembly.example-program-encoding")

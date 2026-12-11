@@ -42,7 +42,7 @@ public:
     EventBatch reset();
     EventBatch clear();
 
-    EventBatch step();
+    EventBatch step(std::size_t count = 1);
 
     std::size_t event_count() const noexcept;
     EventBatch event_batch(std::size_t from) const;
