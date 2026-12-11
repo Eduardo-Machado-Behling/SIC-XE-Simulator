@@ -7,7 +7,10 @@ import { DEFAULT_INTERRUPTS_SOURCE } from "@/lib/simulator/defaultInterruptsSour
 import { DEFAULT_MACRO_SOURCE } from "@/lib/simulator/defaultMacroSource";
 import { DEFAULT_MAIN_SOURCE } from "@/lib/simulator/defaultMainSource";
 import { DEFAULT_LINKER_DADOS, DEFAULT_LINKER_MAXIMO, DEFAULT_LINKER_PROG } from "@/lib/simulator/defaultLinkerSources";
+import { faulltyProjectFiles } from "@/lib/simulator/defaultProjectFiles";
+import { readLinkSettings } from "@/lib/simulator/linkSettings";
 import type { Project } from "@/lib/simulator/Project";
+import { readTools } from "@/lib/tools/storage";
 
 // The projects page with its backends faked: the simulator answers one
 // architecture, and the project store keeps what the page saves.
@@ -59,11 +62,34 @@ describe("ProjectsPage default files", () => {
         render(<ProjectsPage />);
 
         await waitFor(() => expect(store.saved).toHaveLength(1));
-        expect(store.saved[0].map((project) => project.name)).toEqual(["SIC/XE Syntax Tour", "Interrupts"]);
+        expect(store.saved[0].map((project) => project.name)).toEqual(["SIC/XE Syntax Tour", "Interrupts", "FAuLLty"]);
         const interrupts = store.saved[0][1];
         expect(interrupts.architecture).toBe(store.saved[0][0].architecture);
         expect(interrupts.files).toEqual({ "interrupts.asm": DEFAULT_INTERRUPTS_SOURCE });
         expect(interrupts.id).not.toBe(store.saved[0][0].id);
+    });
+
+    it("makes the FAuLLty game on the first visit, with its tools and its link set", async () => {
+        render(<ProjectsPage />);
+
+        await waitFor(() => expect(store.saved).toHaveLength(1));
+        const game = store.saved[0][2];
+        expect(game.name).toBe("FAuLLty");
+        expect(game.files).toEqual(faulltyProjectFiles());
+        expect(Object.keys(game.files).sort()).toEqual([
+            "faullty/board.asm", "faullty/gfx.asm", "faullty/input.asm", "faullty/main.asm",
+            "faullty/pieces.asm", "faullty/render.asm", "faullty/rng.asm",
+        ]);
+
+        const tools = readTools(game.id);
+        expect(tools.map((tool) => tool.kind)).toEqual(["controller", "clock", "ppu"]);
+        expect(tools[0].config).toMatchObject({ device: 0x10 });
+        expect(tools[1].config).toEqual({ device: 0x20, hz: 60, enabled: true });
+        expect(tools[2].config).toMatchObject({ presetName: "NES" });
+
+        const link = readLinkSettings(game.id);
+        expect(link.linkSet.sort()).toEqual(Object.keys(game.files).sort());
+        expect(link.loadAddress).toBe(0);
     });
 
     it("does not add it for a returning visitor", async () => {

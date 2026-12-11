@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { BUTTON, FAULLTY_FILES, FAULLTY_ORDER, openGame } from '../support/faullty.js';
+import { BUTTON, FAULLTY_FILES, FAULLTY_ORDER, mean, openGame } from '../support/faullty.js';
 
 const TILEMAP = 0x80000;
 const text = (game, row, column, length) =>
@@ -54,6 +54,42 @@ async function untilPlaying(game, state = STATE.PLAYING) {
 const column = (game, index) => Array.from({ length: 20 }, (_, row) => game.cell(row, index));
 const rowsOf = (game, ...rows) => rows.map((row) => Array.from({ length: 10 }, (_, c) => game.cell(row, c)).join(''));
 const EMPTY_ROW = '0000000000';
+
+/** A fixed 600-frame game: Start, then a repeating script of moves, turns and drops. */
+async function playScript(ctx) {
+  const game = await openGame(ctx, FAULLTY_FILES, FAULLTY_ORDER);
+  try {
+    const script = [BUTTON.LEFT, BUTTON.A, BUTTON.LEFT, BUTTON.UP, BUTTON.RIGHT, BUTTON.B, BUTTON.RIGHT, BUTTON.RIGHT,
+      BUTTON.DOWN, BUTTON.A, BUTTON.UP, BUTTON.LEFT, BUTTON.LEFT, BUTTON.LEFT, BUTTON.B, BUTTON.UP];
+    await game.frames(7);
+    await game.tap(BUTTON.START);
+    let best = 0;
+    let games = 1;
+    for (let i = 0; game.word('FRAMES') < 600; i += 1) {
+      const button = script[i % script.length];
+      if (button === BUTTON.DOWN) {
+        await game.buttons(button);
+        await game.frames(4);
+        await game.buttons(0);
+        await game.frame();
+      } else {
+        await game.tap(button);
+      }
+      best = Math.max(best, game.word('SCORE'));
+      if (game.word('STATE') === STATE.OVER) await game.tap(BUTTON.START); // back to the title ...
+      if (game.word('STATE') === STATE.TITLE) { await game.tap(BUTTON.START); games += 1; } // ... and into a new game
+    }
+    let checksum = 0;
+    for (let row = 0; row < 20; row += 1) for (let c = 0; c < 10; c += 1) checksum = (checksum * 31 + game.cell(row, c) + row) % 1000003;
+    return {
+      result: { state: game.word('STATE'), score: game.word('SCORE'), lines: game.word('LINES'), level: game.word('LEVEL'), frames: game.word('FRAMES'), best, games, pid: game.word('PID'), checksum },
+      worst: Math.max(...game.instructions),
+      mean: mean(game.instructions),
+    };
+  } finally {
+    game.close();
+  }
+}
 
 export default function faullty(ctx) {
   describe('FAuLLty', () => {
@@ -391,6 +427,15 @@ export default function faullty(ctx) {
       } finally {
         game.close();
       }
+    });
+
+    it('plays the same 600 frames the same way twice, within the frame budget', async (t) => {
+      const first = await playScript(ctx);
+      const second = await playScript(ctx);
+      assert.deepEqual(first.result, second.result, 'same inputs, same game');
+      assert.ok(first.result.best > 0, 'the script scores');
+      assert.ok(first.worst < 4000, `worst frame ${first.worst} instructions`);
+      t.diagnostic(`600 frames: worst ${first.worst} instructions, mean ${first.mean.toFixed(1)}; ${JSON.stringify(first.result)}`);
     });
   });
 }

@@ -17,13 +17,14 @@ import { openSimulator } from '../suites/ws-macros.js';
 /** The project files of FAuLLty, and the order they are linked in (the ENTRY file first). */
 export const FAULLTY_FILES = {
   'faullty/main.asm': FAULLTY_MAIN,
+  'faullty/board.asm': FAULLTY_BOARD,
+  'faullty/gfx.asm': FAULLTY_GFX,
   'faullty/input.asm': FAULLTY_INPUT,
   'faullty/pieces.asm': FAULLTY_PIECES,
-  'faullty/board.asm': FAULLTY_BOARD,
   'faullty/render.asm': FAULLTY_RENDER,
-  'faullty/gfx.asm': FAULLTY_GFX,
   'faullty/rng.asm': FAULLTY_RNG,
 };
+// The page links the ENTRY file first and the others by name: the same order here.
 export const FAULLTY_ORDER = Object.keys(FAULLTY_FILES);
 
 export const BUTTON = { A: 0x01, B: 0x02, SELECT: 0x04, START: 0x08, UP: 0x10, DOWN: 0x20, LEFT: 0x40, RIGHT: 0x80 };

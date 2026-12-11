@@ -10,7 +10,8 @@ import { LanguageSwitch, useT, type MessageKey } from "@/lib/i18n";
 import { Project as TypeProject } from "@/lib/simulator/Project";
 import { Simulator } from "@/lib/simulator/Simulator";
 import { readStoredProjects, saveStoredProjects, syncProjectsToSession } from "@/lib/simulator/ProjectSessionSync";
-import { defaultProjectFiles, interruptsProjectFiles } from "@/lib/simulator/defaultProjectFiles";
+import { defaultProjectFiles, faulltyProjectFiles, interruptsProjectFiles } from "@/lib/simulator/defaultProjectFiles";
+import { FAULLTY_PROJECT_NAME, seedFaulltyProject } from "@/lib/simulator/faulltyProject";
 
 // Keys, not text: the message must follow a language switch made after the error.
 type PageError = { title: MessageKey; detail: string | null; fallback: MessageKey };
@@ -48,7 +49,14 @@ export default function ProjectsPage() {
                         name: "Interrupts",
                         architecture: preferred,
                         files: interruptsProjectFiles(),
+                    }, {
+                        // The showcase game: its Controller, Clock and PPU come with it (see seedFaulltyProject).
+                        id: crypto.randomUUID(),
+                        name: FAULLTY_PROJECT_NAME,
+                        architecture: preferred,
+                        files: faulltyProjectFiles(),
                     }];
+                    seedFaulltyProject(localProjects[2].id);
                     saveStoredProjects(localProjects);
                 }
                 await syncProjectsToSession(localProjects);
