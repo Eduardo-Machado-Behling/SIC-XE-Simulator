@@ -33,6 +33,7 @@ import wsLinker from './suites/ws-linker.js';
 import wsStep from './suites/ws-step.js';
 import wsStepBack from './suites/ws-step-back.js';
 import wsBreakpoints from './suites/ws-breakpoints.js';
+import wsInterrupts from './suites/ws-interrupts.js';
 
 const ctx = { server: null, api: null };
 
@@ -81,6 +82,7 @@ wsLinker(ctx);
 wsStep(ctx);
 wsStepBack(ctx);
 wsBreakpoints(ctx);
+wsInterrupts(ctx);
 defaultSources(ctx);
 
 describe('coverage of the OpenAPI document', () => {

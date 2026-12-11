@@ -405,7 +405,6 @@ DEFINE_UNIMPLEMENTED_INSTRUCTION(NormInstruction, NoneOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(SioInstruction, NoneOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(SskInstruction, AddressOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(StfInstruction, AddressOperand)
-DEFINE_UNIMPLEMENTED_INSTRUCTION(StiInstruction, AddressOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(SubFInstruction, FloatOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(TioInstruction, NoneOperand)
 
@@ -441,5 +440,14 @@ bool SvcInstruction::execute(ExecutionContext& context, ValueOperand operand) co
     const std::uint32_t next = (pending & ~(interrupts::PEND_SVC | interrupts::PEND_SVC_CODE)) |
                                interrupts::PEND_SVC | ((operand.value.as_unsigned() & 0xF) << 4);
     context.registers.write("PEND", Word(next).to_bytes());
+    return true;
+}
+
+// STI m: the interval timer counts down from the 3 bytes at m, and its tick count starts again.
+bool StiInstruction::execute(ExecutionContext& context, AddressOperand operand) const {
+    std::vector<byte_t> value;
+    context.memory.read(operand.address.as_unsigned(), 3, value);
+    context.registers.write("TIMER", value);
+    context.registers.write("TICKS", std::vector<byte_t>(3, 0));
     return true;
 }

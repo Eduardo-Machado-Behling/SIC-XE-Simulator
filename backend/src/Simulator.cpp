@@ -221,7 +221,33 @@ EventBatch Simulator::input(const std::string& text) {
 
     const std::size_t from = m_eventManager.size();
     arch->provide_input(bytes);
+    arch->raise_io(0xF1);   // typed input is a signal of device F1 (channel F)
 
+    const std::size_t to = m_eventManager.size();
+    return {from, to, m_eventManager.events_since(from)};
+}
+
+nlohmann::json Simulator::interrupt(std::uint8_t device) {
+    IArchitecture* arch = m_architectureManager.get();
+
+    if (!arch) {
+        throw std::runtime_error("No architecture is loaded");
+    }
+
+    const std::size_t from = m_eventManager.size();
+    const std::uint32_t pending = arch->raise_io(device);
+    return {{"pending", pending}, {"events", m_eventManager.events_since(from)}};
+}
+
+EventBatch Simulator::timer_base(std::uint32_t instructions) {
+    IArchitecture* arch = m_architectureManager.get();
+
+    if (!arch) {
+        throw std::runtime_error("No architecture is loaded");
+    }
+
+    const std::size_t from = m_eventManager.size();
+    arch->set_timer_base(instructions);
     const std::size_t to = m_eventManager.size();
     return {from, to, m_eventManager.events_since(from)};
 }

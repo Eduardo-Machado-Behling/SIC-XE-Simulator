@@ -141,7 +141,7 @@ static std::vector<BreakpointSpec> parse_breakpoints(const std::string& text) {
 }
 
 // TODO: this a Jerry-rig, a Jury-rig, a Makeshift solution, a MacGyver, a Quick fix, a Kludge, ...
-enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP, INPUT, BACK, BREAKPOINTS };
+enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP, INPUT, BACK, BREAKPOINTS, INTERRUPT, TIMERBASE };
 
 constexpr std::size_t MAX_STEP_COUNT = 10000;
 
@@ -156,6 +156,9 @@ const std::vector<std::pair<std::regex, Command>> patterns = {
     // input [<text>]; the text is the rest of the line, as typed (no text is an empty line).
     {std::regex{R"(^input(?: (.*))?$)"}, Command::INPUT},
     {std::regex{R"(^back$)"}, Command::BACK},
+    // interrupt <hex device>; timerbase <n>: the argument is checked in the handler, for its own message.
+    {std::regex{R"(^interrupt(?: (.*))?$)"}, Command::INTERRUPT},
+    {std::regex{R"(^timerbase(?: (.*))?$)"}, Command::TIMERBASE},
     // breakpoints <json>: an array of {file, lines}, checked by parse_breakpoints.
     {std::regex{R"(^breakpoints (.*)$)"}, Command::BREAKPOINTS},
 };
@@ -269,6 +272,21 @@ void Server::setup_ws() {
                             }
                             case Command::BREAKPOINTS: {
                                 response = {{"id", id}, {"result", simulator.set_breakpoints(parse_breakpoints(match[1].str()))}};
+                                break;
+                            }
+                            case Command::INTERRUPT: {
+                                const std::string device = match[1].str();
+                                if (!std::regex_match(device, std::regex{"[0-9A-Fa-f]{1,2}"}))
+                                    throw std::runtime_error("interrupt takes a device number from 00 to FF");
+                                response = {{"id", id},
+                                            {"result", simulator.interrupt(static_cast<std::uint8_t>(std::stoul(device, nullptr, 16)))}};
+                                break;
+                            }
+                            case Command::TIMERBASE: {
+                                const std::string text = match[1].str();
+                                if (!std::regex_match(text, std::regex{"[0-9]{1,7}"}) || std::stoul(text) < 1 || std::stoul(text) > 1000000)
+                                    throw std::runtime_error("timerbase takes a whole number from 1 to 1000000");
+                                response = {{"id", id}, {"result", simulator.timer_base(static_cast<std::uint32_t>(std::stoul(text))).events}};
                                 break;
                             }
                             case Command::BACK: {

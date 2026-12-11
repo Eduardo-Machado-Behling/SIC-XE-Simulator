@@ -53,6 +53,13 @@ public:
     // Undoes the last executed instruction (registers, memory, HALT, a byte RD took).
     EventBatch step_back();
 
+    // A device signals the CPU (the console, a tool): the I/O interrupt of its channel becomes pending.
+    // The answer holds the pending set and the events that changed it.
+    nlohmann::json interrupt(std::uint8_t device);
+
+    // The interval timer's time base: it decreases after this many executed instructions.
+    EventBatch timer_base(std::uint32_t instructions);
+
     // Replaces the breakpoints: by file and source line, resolved to addresses the architecture
     // keeps current across loads. Answers {"addresses": [...]}.
     nlohmann::json set_breakpoints(const std::vector<BreakpointSpec>& specs);

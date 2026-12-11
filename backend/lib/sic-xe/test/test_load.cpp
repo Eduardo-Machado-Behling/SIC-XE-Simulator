@@ -904,6 +904,178 @@ SEQ WORD 0
   CHECK(reg(m, "A") == 1);
 }
 
+
+// ---------------------------------------------------------------------------
+// Interrupts, part 3: the interval timer, IDLE and device signals.
+static int executedBeforeInterrupt(const nlohmann::json& events, const char* afterMnemonic) {
+  bool started = false;
+  int count = 0;
+  for (const auto& event : events) {
+    if (event["type"] == "InstructionExecuted" && !event["instruction"].is_null() &&
+        event["instruction"]["mnemonic"] == afterMnemonic) { started = true; count = 0; continue; }
+    if (started && event["type"] == "InstructionExecuted") ++count;
+    if (started && event["type"] == "InterruptTaken") return count;
+  }
+  return -1;
+}
+
+static const char* TIMER_PROGRAM = R"(PROG START 0
+ LPS ENAB
+NEXT STI T3
+ LDA #1
+ LDA #2
+ LDA #3
+ LDA #4
+ LDA #5
+ LDA #6
+ LDA #7
+ HALT
+T3 WORD 3
+ENAB WORD 0x802000
+ WORD NEXT
+ RESB 24
+ ORG 0x160
+ WORD 0x800000
+ WORD HAND
+ ORG 0x200
+HAND HALT
+ END PROG
+)";
+
+TEST(timer_counts_instructions_with_base) {
+  for (int base : {1, 2}) {
+    Machine m; std::string s = TIMER_PROGRAM; m.arch.load_file(s);
+    m.arch.set_timer_base(base);
+    const std::size_t from = m.events.size();
+    CHECK(runToHalt(m).empty());
+    const nlohmann::json ev = m.events.events_since(from);
+    CHECK(executedBeforeInterrupt(ev, "STI") == 3 * base);   // STI itself does not tick
+    CHECK(reg(m, "A") == static_cast<std::uint32_t>(3 * base));
+    const auto taken = interruptsIn(ev);
+    CHECK(taken.size() == 1 && taken[0]["class"] == 3 && taken[0]["icode"] == 0);
+    CHECK(reg(m, "TIMER") == 0);
+    CHECK(reg(m, "TICKS") == 0);
+    CHECK(reg(m, "PEND") == 0);
+  }
+}
+
+TEST(timer_stops_while_idle) {
+  Machine m;
+  std::string s = R"(PROG START 0
+ STI T9
+ LPS ENAB
+T9 WORD 9
+ENAB WORD 0xC01000
+ WORD T9
+ RESB 24
+ END PROG
+)";
+  m.arch.load_file(s);
+  CHECK(m.arch.step(2) == 2);                        // STI, LPS: now idle
+  const std::uint32_t timer = reg(m, "TIMER");
+  CHECK(timer > 0);
+  for (int i = 0; i < 5; ++i) CHECK(m.arch.step(10) == 0);
+  CHECK(reg(m, "TIMER") == timer);
+}
+
+TEST(nested_timer_inside_io_like_fig_6_6) {
+  Machine m;
+  std::string s = R"(PROG START 0
+ LPS ENAB
+NEXT LDA #11
+ LDX #22
+ LDS #33
+ LDT #44
+ COMP #11
+ HALT
+ENAB WORD 0x801000
+ WORD NEXT
+ RESB 24
+ ORG 0x160
+ WORD 0x800000
+ WORD TMH
+ ORG 0x190
+ WORD 0x802000
+ WORD IOH
+ ORG 0x200
+IOH LDA #77
+ LDX #88
+ COMP #0
+ STI ONE
+ LDS #5
+ LDT #6
+ LPS 0x196
+ONE WORD 1
+ ORG 0x300
+TMH LDA #99
+ LPS 0x166
+ END PROG
+)";
+  m.arch.load_file(s);
+  CHECK(m.arch.step(6) == 6);                        // LPS, LDA, LDX, LDS, LDT, COMP
+  const std::uint32_t swBefore = reg(m, "SW") & ~0xFFu;
+  CHECK(((reg(m, "SW") >> 16) & 3) == 1);                    // CC '='
+  m.arch.raise_io(0x10);
+  const std::size_t from = m.events.size();
+  CHECK(runToHalt(m).empty());
+  const auto taken = interruptsIn(m.events.events_since(from));
+  CHECK(taken.size() == 2);
+  if (taken.size() == 2) CHECK(taken[0]["class"] == 4 && taken[1]["class"] == 3);
+  CHECK(reg(m, "A") == 11 && reg(m, "X") == 22 && reg(m, "S") == 33 && reg(m, "T") == 44);
+  CHECK((reg(m, "SW") & ~0xFFu) == swBefore);
+  CHECK(((reg(m, "SW") >> 16) & 3) == 1);
+  CHECK(reg(m, "PEND") == 0);
+}
+
+static const char* IDLE_PROGRAM = R"(PROG START 0
+ LPS ENAB
+NEXT HALT
+ENAB WORD 0xC01000
+ WORD NEXT
+ RESB 24
+ ORG 0x190
+ WORD 0x800000
+ WORD HAND
+ ORG 0x200
+HAND HALT
+ END PROG
+)";
+
+TEST(idle_wakes_on_io) {
+  Machine m; std::string s = IDLE_PROGRAM; m.arch.load_file(s);
+  CHECK(m.arch.step(1) == 1);                        // LPS: idle from now on
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(10) == 0);
+  CHECK(countEvents(m.events.events_since(from), "CpuIdle") == 1);
+  const std::size_t polled = m.events.size();
+  CHECK(m.arch.step(10) == 0);                       // still idle: nothing new to say
+  CHECK(countEvents(m.events.events_since(polled), "CpuIdle") == 0);
+
+  m.arch.raise_io(0x10);
+  const std::size_t wake = m.events.size();
+  CHECK(m.arch.step(10) == 1);                       // the handler's HALT
+  const nlohmann::json ev = m.events.events_since(wake);
+  CHECK(interruptsIn(ev).size() == 1);
+  CHECK(countEvents(ev, "ProgramHalted") == 1);
+  CHECK((reg(m, "SW") & interrupts::SW_IDLE) == 0);
+}
+
+TEST(idle_with_io_masked_stops) {
+  Machine m;
+  std::string s = IDLE_PROGRAM;
+  s.replace(s.find("0xC01000"), 8, "0xC00000");
+  m.arch.load_file(s);
+  CHECK(m.arch.step(1) == 1);
+  CHECK(contains(runToHalt(m, 10), "CPU idle with I/O interrupts masked"));
+}
+
+TEST(raise_io_reports_the_pending_set) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  CHECK(m.arch.raise_io(0x10) == 0x200);
+  CHECK(m.arch.raise_io(0xF1) == (0x200u | 0x800000u));
+  CHECK(m.arch.raise_io(0x12) == (0x200u | 0x800000u));  // the same channel coalesces
+}
+
 int main(int argc, char** argv) {
   if (argc > 2) {
     std::fprintf(stderr, "Usage: %s [test_case]\n", argv[0]);

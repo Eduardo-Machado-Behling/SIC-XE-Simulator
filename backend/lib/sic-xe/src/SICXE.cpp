@@ -24,6 +24,7 @@
 #include "architecture/events/ProgramCleared.hpp"
 #include "architecture/events/BreakpointHit.hpp"
 #include "architecture/events/InputRequested.hpp"
+#include "architecture/events/CpuIdle.hpp"
 #include "architecture/events/InterruptTaken.hpp"
 #include "architecture/events/InstructionExecuted.hpp"
 #include "architecture/events/ProgramHalted.hpp"
@@ -102,6 +103,7 @@ void SICXE::reset() {
 // Every register zero, PC at the program start, and SW supervisor mode with every interrupt class
 // masked: a bare machine with no operating system, so programs that never touch SW run as before.
 void SICXE::initialize_registers() {
+    m_idleAnnounced = false;
     for (auto& r : m_info.registers) {
         if (r.name == "PC")
             m_registerAccessor.write("PC", Word(m_programStart).to_bytes());
@@ -164,9 +166,34 @@ std::uint32_t SICXE::register_value(const char* name) const {
     return Word::from_bytes(m_registerAccessor.peek(name)).as_unsigned();
 }
 
-void SICXE::raise_io(std::uint8_t device) {
+std::uint32_t SICXE::raise_io(std::uint8_t device) {
     const std::uint32_t pending = register_value("PEND") | interrupts::pend_io(device >> 4);
-    m_registerAccessor.write("PEND", Word(pending).to_bytes());
+    if (pending != register_value("PEND"))
+        m_registerAccessor.write("PEND", Word(pending).to_bytes());
+    return pending;
+}
+
+void SICXE::set_timer_base(std::uint32_t n) {
+    m_timerBase = n;
+}
+
+// The interval timer: down by 1 after every `m_timerBase` executed instructions, until it reaches 0 and
+// the class III interrupt becomes pending. It stays at 0 until the next STI. An idle CPU executes
+// nothing, so the timer does not run then.
+void SICXE::tick_timer() {
+    const std::uint32_t timer = register_value("TIMER");
+    if (timer == 0)
+        return;
+    const std::uint32_t ticks = register_value("TICKS") + 1;
+    if (ticks < m_timerBase) {
+        m_registerAccessor.write("TICKS", Word(ticks).to_bytes());
+        return;
+    }
+    if (register_value("TICKS") != 0)
+        m_registerAccessor.write("TICKS", Word(0u).to_bytes());
+    m_registerAccessor.write("TIMER", Word(timer - 1).to_bytes());
+    if (timer == 1)
+        m_registerAccessor.write("PEND", Word(register_value("PEND") | interrupts::PEND_TIMER).to_bytes());
 }
 
 // The entry sequence (Beck, Fig. 6.4): ICODE into the SW, then SW, PC and the registers into the
@@ -227,6 +254,15 @@ std::size_t SICXE::step(std::size_t count) {
         return true;
     };
 
+    // An instruction is done: count it, and tick the timer (STI itself does not tick the timer it sets).
+    const auto completed = [&](bool ticks) {
+        ++executed;
+        ++m_devices.executed;
+        if (ticks)
+            tick_timer();
+    };
+    const auto idle = [&] { return (register_value("SW") & interrupts::SW_IDLE) != 0; };
+
     bool stop = false;
     try {
         // Signals that arrived while the machine was paused. A single Step that starts with one takes
@@ -234,6 +270,20 @@ std::size_t SICXE::step(std::size_t count) {
         if (take_pending_interrupt()) {
             entered = true;
             stop = at_breakpoint() || count == 1;
+        }
+
+        // IDLE (loaded by LPS, or by an entry's new SW): nothing runs until an I/O interrupt arrives. It is
+        // announced here, once per wait, and not in mid-batch, so a client polling an idle CPU hears it once.
+        if (idle()) {
+            if ((register_value("SW") & interrupts::mask_bit(interrupts::Class::Io)) == 0)
+                throw std::runtime_error("CPU idle with I/O interrupts masked");
+            if (!m_idleAnnounced) {
+                m_instructionExecutor.execute(std::make_unique<architecture::events::CpuIdle>());
+                m_idleAnnounced = true;
+            }
+            stop = true;
+        } else {
+            m_idleAnnounced = false;
         }
 
         while (!stop && executed < count && !m_halted) {
@@ -287,22 +337,20 @@ std::size_t SICXE::step(std::size_t count) {
                     m_registerAccessor.write("PC", Word(saved).to_bytes());
                 m_instructionExecutor.execute(std::make_unique<architecture::events::InstructionExecuted>(
                     instruction ? instruction->description : nullptr));
-                ++executed;
-                ++m_devices.executed;
+                completed(true);
                 enter_interrupt(interrupts::Class::Program, *fault, 0);
-                if (at_breakpoint())
+                if (at_breakpoint() || idle())
                     break;
                 continue;
             }
 
-            ++executed;
-            ++m_devices.executed;
+            completed(instruction->description->mnemonic != "STI");
             m_halted = instruction->description->mnemonic == "HALT";
             if (m_halted) {
                 m_instructionExecutor.execute(std::make_unique<architecture::events::ProgramHalted>());
             } else {
                 take_pending_interrupt();
-                if (at_breakpoint())
+                if (at_breakpoint() || idle())
                     break;
             }
         }

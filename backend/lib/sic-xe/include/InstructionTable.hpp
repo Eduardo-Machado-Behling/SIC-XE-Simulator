@@ -67,7 +67,7 @@ inline constexpr InstructionSpec kInstructionTable[] = {
     {"STB", 0x78, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::Address, InstructionFlags::None, false, true},
     {"STCH", 0x54, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::Address, InstructionFlags::None, true, true},
     {"STF", 0x80, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::Address, InstructionFlags::Floating, false, false},
-    {"STI", 0xD4, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::Address, InstructionFlags::Privileged, false, false},
+    {"STI", 0xD4, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::Address, InstructionFlags::Privileged, false, true},
     {"STL", 0x14, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::Address, InstructionFlags::None, true, true},
     {"STS", 0x7C, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::Address, InstructionFlags::None, false, true},
     {"STSW", 0xE8, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::Address, InstructionFlags::Privileged, true, true},

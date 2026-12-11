@@ -24,7 +24,8 @@ public:
 
     void provide_input(const std::vector<std::uint8_t>& bytes) override;
     void instruction_undone() override;
-    void raise_io(std::uint8_t device) override;
+    std::uint32_t raise_io(std::uint8_t device) override;
+    void set_timer_base(std::uint32_t n) override;
     std::vector<std::uint32_t> set_breakpoints(const std::vector<BreakpointSpec>& specs) override;
 
     std::vector<ExecutionEvent> consume_events() override;
@@ -58,6 +59,9 @@ private:
     bool take_pending_interrupt();
     void enter_interrupt(interrupts::Class cls, std::uint8_t icode, std::uint32_t clearsPending);
     std::uint32_t register_value(const char* name) const;
+    void tick_timer();
+    std::uint32_t m_timerBase = 1;
+    bool m_idleAnnounced = false;
 
     void load_hex_dump(const std::string& content);
 

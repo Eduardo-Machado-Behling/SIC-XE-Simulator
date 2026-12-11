@@ -38,6 +38,8 @@ struct Pending {
     std::uint8_t icode;
     std::uint32_t clears;   // the PEND bits it consumes
 };
+// An idle CPU is woken by an I/O interrupt only: the timer does not run while idle, and a service call
+// or a program fault needs an instruction.
 std::optional<Pending> next_pending(std::uint32_t sw, std::uint32_t pend);
 
 // A program interrupt (class II): code 00 illegal instruction, 01 privileged instruction in user mode,

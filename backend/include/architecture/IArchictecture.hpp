@@ -62,7 +62,11 @@ public:
 
     // A device signals the CPU: the I/O interrupt of its channel (the high hex digit of its number)
     // becomes pending, and is taken at the next instruction boundary if class IV is unmasked.
-    virtual void raise_io(std::uint8_t device) = 0;
+    // Returns the pending set after the signal (the architecture's own bit layout).
+    virtual std::uint32_t raise_io(std::uint8_t device) = 0;
+
+    // The interval timer decreases by 1 after every `n` executed instructions (its "millisecond").
+    virtual void set_timer_base(std::uint32_t n) = 0;
 
     virtual std::vector<ExecutionEvent> consume_events() = 0;
 
