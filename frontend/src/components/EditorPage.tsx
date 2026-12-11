@@ -1242,6 +1242,7 @@ export default function EditorPage({ projectId }: PageProps) {
 
             if (event.key === "Escape") {
                 setCommandPaletteOpen(false);
+                setFinder(null);
             }
         };
 

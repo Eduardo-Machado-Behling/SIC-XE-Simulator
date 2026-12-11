@@ -185,6 +185,7 @@ describe("EditorPage tools", () => {
         await user.click(await screen.findByText("Add Tool"));
         expect(await screen.findByText("Demo")).toBeTruthy();
         fireEvent.keyDown(window, { key: "Escape" });
+        await waitFor(() => expect(screen.queryByPlaceholderText("Add a tool…")).toBeNull());
 
         fireEvent.keyDown(window, { key: "p", ctrlKey: true, shiftKey: true });
         await user.click(await screen.findByText("Go to tab"));
