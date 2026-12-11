@@ -314,5 +314,47 @@ export default function defaultSources(ctx) {
         client.close();
       }
     });
+    // The Controller (channel 1) and the Clock (channel 2) signal class IV too: the handler tells them
+    // apart by ICODE.
+    it('interrupts.asm: the class IV handler echoes the Controller byte and counts the Clock ticks', async () => {
+      const { sessionId, projectId } = await sessionWithProject(ctx.api, {
+        name: 'Interrupts',
+        architecture: 'SIC-XE',
+        files: { 'interrupts.asm': DEFAULT_INTERRUPTS_SOURCE },
+      });
+      const client = await openSimulator(ctx.server.wsUrl);
+      try {
+        await client.command(`load $${sessionId}/${projectId}`);
+        const loaded = await client.command('load %interrupts.asm');
+        const symbols = symbolTable(loaded.result.events);
+        const events = [];
+        const run = async (command) => {
+          const response = await client.command(command);
+          assert.ok(response.result, `${command}: ${JSON.stringify(response.error)}`);
+          const list = Array.isArray(response.result) ? response.result : response.result.events ?? [];
+          events.push(...list);
+          return list;
+        };
+        await run('device attach 10 latch');
+        await run('device attach 20 clock');
+        await run('step 90'); // LPS, STI and the service call
+        await run('device set 10 2a');
+        await run('interrupt 10');
+        await run('step 80');
+        await run('interrupt 20');
+        await run('step 40');
+        await run('interrupt 20');
+        await run('step 40');
+        const text = events.filter((event) => event.type === 'DeviceWrite' && event.device === 5)
+          .map((event) => String.fromCharCode(event.byte)).join('');
+        assert.equal(text, '[SVC 3]\n2A\n', 'the Controller byte as two hex digits; the ticks write nothing');
+        const ticks = events.filter((event) => event.type === 'MemoryWrite' && event.address === symbols.get('TICKS')).at(-1);
+        assert.deepEqual(ticks?.value, [0, 0, 2], 'two Clock ticks counted');
+        const classes = events.filter((event) => event.type === 'InterruptTaken').map((event) => event.class);
+        assert.deepEqual(classes, [1, 4, 4, 4]);
+      } finally {
+        client.close();
+      }
+    });
   });
 }

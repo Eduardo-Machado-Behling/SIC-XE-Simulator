@@ -40,6 +40,13 @@ export const DEFAULT_INTERRUPTS_SOURCE = `. SIC/XE interrupt tour. Read it from 
 .      handler's RD then waits, and the F1 prompt takes the line.)
 .   6. When the timer reaches 0 the class III handler writes [TIMER]
 .      and stops the machine with HALT.
+.   7. The project also has a Controller (device 10) and a Clock
+.      (device 20) in the right panel. They signal class IV too, so
+.      the handler tells the channels apart by ICODE, the low byte of
+.      the old SW (at 198): 1 is the Controller (RD takes the byte of
+.      buttons held, and the handler writes it as two hex digits),
+.      2 is the Clock (the handler counts one more tick in TICKS),
+.      anything else is the typed line of device F1.
 .
 . Expected output after  input OK  is typed during the run:
 .   [SVC 3]
@@ -104,13 +111,45 @@ SVCEND  LPS     0x106  ; return: SW, PC and registers back
 . typed line followed by 00. The handler writes each byte, then a
 . new line, and returns.
 IOH     CLEAR   $A
+        LDCH    0x198  ; ICODE: which channel signalled
+        COMP    #1
+        JEQ     PADH
+        COMP    #2
+        JEQ     TICKH
+IOF     CLEAR   $A
         RD      INDEV
         COMP    #0
         JEQ     IOEND
         WD      OUTDEV
-        J       IOH
+        J       IOF
 IOEND   LDA     #10
         WD      OUTDEV
+        LPS     0x196
+
+. Channel 1, the Controller: the buttons held now, as two hex digits.
+PADH    CLEAR   $A
+        RD      PADDEV
+        STCH    BTNS
+        SHIFTR  $A,4
+        JSUB    HEX
+        CLEAR   $A
+        LDCH    BTNS
+        AND     #15
+        JSUB    HEX
+        J       IOEND  ; a new line, and back
+
+. Writes the digit 0-15 in A.
+HEX     COMP    #10
+        JLT     DIGIT
+        ADD     #7
+DIGIT   ADD     #48
+        WD      OUTDEV
+        RSUB
+
+. Channel 2, the Clock: one more tick.
+TICKH   LDA     TICKS
+        ADD     #1
+        STA     TICKS
         LPS     0x196
 
 . Class III handler. It writes [TIMER] and stops.
@@ -141,6 +180,9 @@ TIMMSG  BYTE    C'[TIMER]'
         BYTE    0
 OUTDEV  BYTE    X'05'
 INDEV   BYTE    X'F1'
+PADDEV  BYTE    X'10'
+BTNS    RESB    1
+TICKS   WORD    0
 
         END     BEGIN
 `;

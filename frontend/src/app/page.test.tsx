@@ -67,6 +67,7 @@ describe("ProjectsPage default files", () => {
         expect(interrupts.architecture).toBe(store.saved[0][0].architecture);
         expect(interrupts.files).toEqual({ "interrupts.asm": DEFAULT_INTERRUPTS_SOURCE });
         expect(interrupts.id).not.toBe(store.saved[0][0].id);
+        expect(readTools(interrupts.id).map((tool) => tool.kind)).toEqual(["controller", "clock"]);
     });
 
     it("makes the FAuLLty game on the first visit, with its tools and its link set", async () => {

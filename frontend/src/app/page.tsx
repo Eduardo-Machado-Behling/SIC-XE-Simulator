@@ -11,7 +11,7 @@ import { Project as TypeProject } from "@/lib/simulator/Project";
 import { Simulator } from "@/lib/simulator/Simulator";
 import { readStoredProjects, saveStoredProjects, syncProjectsToSession } from "@/lib/simulator/ProjectSessionSync";
 import { defaultProjectFiles, faulltyProjectFiles, interruptsProjectFiles } from "@/lib/simulator/defaultProjectFiles";
-import { FAULLTY_PROJECT_NAME, seedFaulltyProject } from "@/lib/simulator/faulltyProject";
+import { FAULLTY_PROJECT_NAME, seedFaulltyProject, seedInterruptsProject } from "@/lib/simulator/seedProjects";
 
 // Keys, not text: the message must follow a language switch made after the error.
 type PageError = { title: MessageKey; detail: string | null; fallback: MessageKey };
@@ -56,6 +56,7 @@ export default function ProjectsPage() {
                         architecture: preferred,
                         files: faulltyProjectFiles(),
                     }];
+                    seedInterruptsProject(localProjects[1].id);
                     seedFaulltyProject(localProjects[2].id);
                     saveStoredProjects(localProjects);
                 }
