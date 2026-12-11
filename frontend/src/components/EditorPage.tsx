@@ -7,7 +7,9 @@ import { Eraser, PanelRightClose, PanelRightOpen, Play, RotateCcw, StepForward }
 
 import { FileExplorer, type FileNode } from "@/components/FileExplorer";
 import { CodeEditor } from "@/components/CodeEditor";
+import { BottomPanel } from "@/components/BottomPanel";
 import { Console, type ConsoleHandle } from "@/components/Console";
+import { Toast } from "@/components/Toast";
 import { CommandPalette } from "@/components/CommandPalette";
 import { TopBar } from "@/components/TopBar";
 import { Tabs } from "@/components/Tabs";
@@ -246,6 +248,30 @@ export default function EditorPage({ projectId }: PageProps) {
     const [languageClient, setLanguageClient] = useState<AssemblerLanguageClient | null>(null);
 
     const consoleHandleRef = useRef<ConsoleHandle | null>(null);
+
+    // The bottom panel fills everything below the top bar; the other panels are inert meanwhile.
+    const [maximized, setMaximized] = useState(false);
+    const [escHint, setEscHint] = useState(false);
+    const escHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const setFullScreen = useCallback((on: boolean) => {
+        setMaximized(on);
+        setEscHint(on);
+        if (escHintTimer.current) clearTimeout(escHintTimer.current);
+        escHintTimer.current = on ? setTimeout(() => setEscHint(false), 3000) : null;
+    }, []);
+    useEffect(() => () => { if (escHintTimer.current) clearTimeout(escHintTimer.current); }, []);
+    // Capture phase: runs before xterm and before the palette's Esc handler.
+    useEffect(() => {
+        if (!maximized) return;
+        const onEscape = (event: KeyboardEvent) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            setFullScreen(false);
+        };
+        window.addEventListener("keydown", onEscape, { capture: true });
+        return () => window.removeEventListener("keydown", onEscape, { capture: true });
+    }, [maximized, setFullScreen]);
 
     useEffect(() => {
         if (project) document.title = `${project.name} · ${t("app.name")}`;
@@ -1077,7 +1103,7 @@ export default function EditorPage({ projectId }: PageProps) {
 
             <main className="flex-1 min-h-0">
                 <Group orientation="horizontal" className="h-full">
-                    <Panel defaultSize="18%" minSize="12%" maxSize="35%">
+                    <Panel defaultSize="18%" minSize="12%" maxSize="35%" inert={maximized}>
                         <FileExplorer
                             tree={fileTree}
                             activeFile={activeFile}
@@ -1098,7 +1124,7 @@ export default function EditorPage({ projectId }: PageProps) {
 
                     <Panel>
                         <Group orientation="vertical" className="h-full">
-                            <Panel defaultSize="75%" minSize="30%">
+                            <Panel defaultSize="75%" minSize="30%" inert={maximized}>
                                 <Group orientation="horizontal" className="h-full">
                                     <Panel id="active-editor" minSize="20%">
                                         <CodeEditor
@@ -1191,10 +1217,19 @@ export default function EditorPage({ projectId }: PageProps) {
                             />
 
                             <Panel defaultSize="25%" minSize="10%" maxSize="60%">
-                                <Console
-                                    onCommand={handleConsoleCommand}
-                                    handleRef={consoleHandleRef}
-                                />
+                                {/* Maximised: lifted over the area below the top bar (h-12), nothing re-parented. */}
+                                <div className={maximized ? "fixed inset-x-0 bottom-0 top-12 z-40 bg-zinc-950" : "h-full"}>
+                                    <BottomPanel
+                                        maximized={maximized}
+                                        onToggleMaximized={() => setFullScreen(!maximized)}
+                                        terminal={
+                                            <Console
+                                                onCommand={handleConsoleCommand}
+                                                handleRef={consoleHandleRef}
+                                            />
+                                        }
+                                    />
+                                </div>
                             </Panel>
                         </Group>
                     </Panel>
@@ -1204,18 +1239,21 @@ export default function EditorPage({ projectId }: PageProps) {
                         className="w-1 bg-zinc-900 hover:bg-blue-500 transition-colors"
                     />
 
-                    <Panel defaultSize="30%" minSize="20%" maxSize="70%">
+                    <Panel defaultSize="30%" minSize="20%" maxSize="70%" inert={maximized}>
                         <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} literals={literals} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} />
                     </Panel>
                 </Group>
             </main>
 
-            <StatusBar
-                left={project.name}
-                activeFile={activeFile}
-                loadedFile={executionSourceFile}
-                language={project.architecture}
-            />
+            <div inert={maximized} className="shrink-0">
+                <StatusBar
+                    left={project.name}
+                    activeFile={activeFile}
+                    loadedFile={executionSourceFile}
+                    language={project.architecture}
+                />
+            </div>
+            <Toast message={escHint ? t("bottom.escHint") : null} />
 
             <CommandPalette
                 open={commandPaletteOpen}
