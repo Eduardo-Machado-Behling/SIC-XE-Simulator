@@ -149,6 +149,10 @@ const en = {
     "asm.emptySymbols": "The assembled program defines no symbols.",
     "asm.symbol": "Symbol",
     "asm.value": "Value",
+    "asm.literalTable": "Literal table (LITTAB)",
+    "asm.literal": "Literal",
+    "asm.length": "Length",
+    "asm.address": "Address",
 
     "link.tab": "Linker",
     "link.view": "Linker view",
@@ -353,6 +357,10 @@ const pt: Record<MessageKey, string> = {
     "asm.emptySymbols": "O programa montado não define símbolos.",
     "asm.symbol": "Símbolo",
     "asm.value": "Valor",
+    "asm.literalTable": "Tabela de literais (LITTAB)",
+    "asm.literal": "Literal",
+    "asm.length": "Tamanho",
+    "asm.address": "Endereço",
 
     "link.tab": "Ligador",
     "link.view": "Visão do ligador",

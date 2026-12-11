@@ -116,6 +116,8 @@ LinkResult link(std::vector<LinkInput> inputs, const LinkOptions& options) {
         const bool relative = section.absoluteSymbols.count(symbol) == 0;
         out.symbols.push_back({name, symbol, in.file, relative ? static_cast<std::int64_t>(base) + value : value, relative});
       }
+      for (const LiteralEntry& literal : section.literals)
+        out.literals.push_back({name, literal.text, literal.bytes, base + literal.address, in.file});
       base += section.length;
     }
   }

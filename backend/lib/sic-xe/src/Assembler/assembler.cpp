@@ -243,6 +243,7 @@ class Engine {
     }
     for (const Statement& st : stmts_) {
       if (st.section != static_cast<int>(index) || !st.valid || st.bytes.empty()) continue;
+      if (st.literalPool) out.literals.push_back({st.literalText, st.bytes, static_cast<std::size_t>(st.address)});
       if (!st.inst && st.directive != DirectiveKind::Byte && st.directive != DirectiveKind::Word) continue;
       out.notes.push_back({static_cast<std::size_t>(st.address), st.bytes.size(), st.line, statementText(st)});
     }

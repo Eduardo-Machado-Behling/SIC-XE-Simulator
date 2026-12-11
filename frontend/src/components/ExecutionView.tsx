@@ -2,7 +2,7 @@
 "use client";
 
 import { ArchitectureInfo } from "@/lib/simulator/ArchitectureInfo";
-import type { AssemblySymbol, LinkerTraceStep, LinkReport, MacroReport } from "@/lib/simulator/ExecutionEvent";
+import type { AssemblyLiteral, AssemblySymbol, LinkerTraceStep, LinkReport, MacroReport } from "@/lib/simulator/ExecutionEvent";
 import RegisterTable, { RegisterState } from "@/components/RegisterTable";
 import MemoryTable from "@/components/MemoryTable";
 import SymbolTable from "@/components/SymbolTable";
@@ -25,6 +25,7 @@ export interface ArchProps {
     changeRevision: number;
     consumedMemory: number[];
     symbols: AssemblySymbol[] | null;
+    literals?: AssemblyLiteral[] | null;
     macros?: MacroReport | null;
     onSelectExpansion?: (serial: number) => void;
     selectedExpansion?: number | null;
@@ -33,7 +34,7 @@ export interface ArchProps {
     onSelectLinkStep?: (step: LinkerTraceStep) => void;
 }
 
-export function ExecutionView({ arch, registers, memory, memorySize, pc, changedMemory, changedRegisters, changeRevision, consumedMemory, symbols, macros = null, onSelectExpansion, selectedExpansion = null, onSelectLine, linked = null, onSelectLinkStep }: ArchProps) {
+export function ExecutionView({ arch, registers, memory, memorySize, pc, changedMemory, changedRegisters, changeRevision, consumedMemory, symbols, literals = null, macros = null, onSelectExpansion, selectedExpansion = null, onSelectLine, linked = null, onSelectLinkStep }: ArchProps) {
     const t = useT();
     const [selectedTab, setSelectedTab] = useState("cpu");
 
@@ -81,7 +82,7 @@ export function ExecutionView({ arch, registers, memory, memorySize, pc, changed
         {
             id: "assembler",
             label: t("asm.tab"),
-            content: <SymbolTable symbols={symbols} />,
+            content: <SymbolTable symbols={symbols} literals={literals} />,
         },
         {
             id: "macros",

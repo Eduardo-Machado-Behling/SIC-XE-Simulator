@@ -68,7 +68,7 @@ describe("events of linked programs", () => {
         });
         expect(event).toEqual({
             type: "ProgramAssembled",
-            details: { symbols: [{ name: "SUBB", value: 4104, section: "SUBB", file: "sub.asm" }] },
+            details: { symbols: [{ name: "SUBB", value: 4104, section: "SUBB", file: "sub.asm" }], literals: [] },
         });
     });
 });

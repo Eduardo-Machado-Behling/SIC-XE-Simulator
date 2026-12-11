@@ -135,6 +135,16 @@ export interface AssemblySymbol {
     file?: string;
 }
 
+// A literal in a pool (the LITTAB row): its text, bytes in hex, size and loaded address.
+export interface AssemblyLiteral {
+    name: string;
+    value: string;
+    length: number;
+    address: number;
+    section: string;
+    file: string;
+}
+
 // Emitted by SICXE::load_file when it assembles a source file (not for hex
 // dumps), as {"type":"ProgramAssembled","details":{"symbols":[{"name":string,"value":integer}]}}.
 // Extra detail fields are ignored.
@@ -142,6 +152,8 @@ export interface ProgramAssembledEvent {
     type: "ProgramAssembled";
     details: {
         symbols: AssemblySymbol[];
+        /** The literal table; empty in payloads that predate literals. */
+        literals: AssemblyLiteral[];
     };
 }
 
@@ -335,6 +347,18 @@ function symbolArray(value: unknown): AssemblySymbol[] {
     }));
 }
 
+// Rows of the wrong shape are dropped: the literal table is informative, never worth a failed load.
+function literalArray(value: unknown): AssemblyLiteral[] {
+    if (!Array.isArray(value)) return [];
+    return value.flatMap((row) => {
+        if (row === null || typeof row !== "object") return [];
+        const { name, value: bytes, length, address, section, file } = row as Record<string, unknown>;
+        if (typeof name !== "string" || typeof bytes !== "string" || typeof length !== "number" ||
+            typeof address !== "number" || typeof section !== "string" || typeof file !== "string") return [];
+        return [{ name, value: bytes, length, address, section, file }];
+    });
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -520,7 +544,7 @@ export function normalizeExecutionEvent(raw: unknown): ExecutionEvent {
             const details = (event.details ?? {}) as Record<string, unknown>;
             return {
                 type: "ProgramAssembled",
-                details: { symbols: symbolArray(details.symbols) },
+                details: { symbols: symbolArray(details.symbols), literals: literalArray(details.literals) },
             };
         }
         case "MacrosExpanded":
@@ -550,6 +574,14 @@ export function symbolsFromEvents(events: ExecutionEvent[]): AssemblySymbol[] | 
         event.type === "ProgramAssembled" || event.type === "ProgramCleared",
     );
     return assembled?.type === "ProgramAssembled" ? assembled.details.symbols : null;
+}
+
+// The literal table of the last assembly in a batch, or null when the batch assembled nothing.
+export function literalsFromEvents(events: ExecutionEvent[]): AssemblyLiteral[] | null {
+    const assembled = events.findLast((event) =>
+        event.type === "ProgramAssembled" || event.type === "ProgramCleared",
+    );
+    return assembled?.type === "ProgramAssembled" ? assembled.details.literals : null;
 }
 
 // The report of the last macro expansion in a batch of events, or null when the

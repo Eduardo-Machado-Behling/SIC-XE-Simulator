@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
     macroReportFromEvents,
     normalizeExecutionEvent,
+    literalsFromEvents,
     normalizeExecutionEvents,
     symbolsFromEvents,
 } from "@/lib/simulator/ExecutionEvent";
@@ -16,14 +17,39 @@ describe("ProgramAssembled events", () => {
 
         expect(event).toEqual({
             type: "ProgramAssembled",
-            details: { symbols: [{ name: "FIRST", value: 4096 }] },
+            details: { symbols: [{ name: "FIRST", value: 4096 }], literals: [] },
         });
+    });
+
+    it("read a missing literal table as empty and keep a well-formed one", () => {
+        const literal = { name: "=C'EOF'", value: "454F46", length: 3, address: 3, section: "P", file: "a.asm" };
+        const literals = (value: unknown) => {
+            const event = normalizeExecutionEvent({ type: "ProgramAssembled", details: { symbols: [], literals: value } });
+            return event.type === "ProgramAssembled" ? event.details.literals : null;
+        };
+        expect(literals(undefined)).toEqual([]);
+        expect(literals([literal])).toEqual([literal]);
+        // A malformed row is dropped, the good ones stay.
+        expect(literals([literal, { name: 7 }, { ...literal, address: "3" }, null])).toEqual([literal]);
+        expect(literals("none")).toEqual([]);
     });
 
     it("are rejected when a symbol is malformed", () => {
         expect(() => normalizeExecutionEvent(assembled([{ name: "FIRST" }]))).toThrow(TypeError);
         expect(() => normalizeExecutionEvent(assembled([{ name: 7, value: 1 }]))).toThrow(TypeError);
         expect(() => normalizeExecutionEvent(assembled("FIRST"))).toThrow(TypeError);
+    });
+});
+
+describe("literalsFromEvents", () => {
+    it("returns the literal table of the last assembly, and null when there was none", () => {
+        const literal = { name: "=X'05'", value: "05", length: 1, address: 9, section: "P", file: "a.asm" };
+        const events = normalizeExecutionEvents([
+            { type: "ProgramAssembled", details: { symbols: [], literals: [{ ...literal, address: 1 }] } },
+            { type: "ProgramAssembled", details: { symbols: [], literals: [literal] } },
+        ]);
+        expect(literalsFromEvents(events)).toEqual([literal]);
+        expect(literalsFromEvents(normalizeExecutionEvents([{ type: "ProgramCleared" }]))).toBeNull();
     });
 });
 

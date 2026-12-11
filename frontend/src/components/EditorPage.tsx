@@ -62,7 +62,9 @@ import { RegisterState } from "./RegisterTable";
 import {
     linkReportFromEvents,
     macroReportForFile,
+    literalsFromEvents,
     symbolsFromEvents,
+    type AssemblyLiteral,
     type AssemblySymbol,
     type ExecutionEvent,
     type LinkerTraceStep,
@@ -234,6 +236,7 @@ export default function EditorPage({ projectId }: PageProps) {
     const [consumedMemory, setConsumedMemory] = useState<number[]>([]);
     const [changeRevision, setChangeRevision] = useState(0);
     const [symbols, setSymbols] = useState<AssemblySymbol[] | null>(null);
+    const [literals, setLiterals] = useState<AssemblyLiteral[] | null>(null);
     const changeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const instructionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -262,6 +265,7 @@ export default function EditorPage({ projectId }: PageProps) {
         simulator.resolve(events, setMemory, setRegisters);
         if (events.some((event) => event.type === "ProgramAssembled" || event.type === "ProgramCleared")) {
             setSymbols(symbolsFromEvents(events));
+            setLiterals(literalsFromEvents(events));
         }
         setChangedRegisters([...new Set(events
             .filter((event) => event.type === "RegisterWrite")
@@ -403,6 +407,7 @@ export default function EditorPage({ projectId }: PageProps) {
                 setMemory(new Map());
                 setPc(0);
                 setSymbols(null);
+                setLiterals(null);
                 setMacroReport(null);
                 setMacroReports({});
                 setLinkReport(null);
@@ -821,12 +826,14 @@ export default function EditorPage({ projectId }: PageProps) {
             setFiles((current) => applyMacroReport(current, report));
 
             setSymbols(symbolsFromEvents(steps));
+            setLiterals(literalsFromEvents(steps));
             applyExecutionEvents(steps);
             consoleHandleRef.current?.writeEvents(steps);
             consoleHandleRef.current?.log(t("term.loaded", { file: startFile }), "success");
         } catch (error) {
             // The previous program's symbols no longer describe what is loaded.
             setSymbols(null);
+            setLiterals(null);
             // A failure after the macro processor ran still carries its report;
             // one before it leaves no report to show.
             const failedEvents = error instanceof SimulatorCommandError && error.events ? error.events : [];
@@ -889,6 +896,7 @@ export default function EditorPage({ projectId }: PageProps) {
             applyExecutionEvents(events, false);
             consoleHandleRef.current?.writeEvents(events);
             setSymbols(null);
+            setLiterals(null);
             setMacroReport(null);
             setMacroReports({});
             setLinkReport(null);
@@ -1197,7 +1205,7 @@ export default function EditorPage({ projectId }: PageProps) {
                     />
 
                     <Panel defaultSize="30%" minSize="20%" maxSize="70%">
-                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} />
+                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} literals={literals} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} />
                     </Panel>
                 </Group>
             </main>

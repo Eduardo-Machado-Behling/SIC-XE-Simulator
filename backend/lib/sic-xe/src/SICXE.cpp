@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <memory>
 #include <optional>
 #include <regex>
@@ -270,8 +271,24 @@ std::vector<ExecutionEvent> SICXE::load_files(const std::vector<SourceFile>& fil
                                {"section", row.section},
                                {"file", row.file}});
         }
+        // The literal table, in the same loaded addresses as the relative symbols.
+        nlohmann::json literals = nlohmann::json::array();
+        for (const sicxe::LinkedLiteral& literal : linked.literals) {
+            std::string value;
+            char digits[4];
+            for (const std::uint8_t byte : literal.bytes) {
+                std::snprintf(digits, sizeof digits, "%02X", byte);
+                value += digits;
+            }
+            literals.push_back({{"name", sicxe::validUtf8(literal.text)},
+                                {"value", value},
+                                {"length", literal.bytes.size()},
+                                {"address", static_cast<std::int64_t>(literal.address) + shift},
+                                {"section", sicxe::validUtf8(literal.section)},
+                                {"file", sicxe::validUtf8(literal.file)}});
+        }
         m_instructionExecutor.execute(std::make_unique<architecture::events::ProgramAssembled>(
-            nlohmann::json{{"symbols", symbols}}));
+            nlohmann::json{{"symbols", symbols}, {"literals", literals}}));
     }
     m_halted = false;
     fetch_for_debugger(m_programStart, /*preview=*/true);
