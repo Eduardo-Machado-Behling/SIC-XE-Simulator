@@ -101,8 +101,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
             0,
         );
         const interrupted = events.some((event) => event.type === "InterruptTaken");
-        executedTotal += ran;
-        if (events.some((event) => event.type === "CpuIdle")) idling = true;
+        // The auto-pause is for a program that spins: an interrupt or an idle CPU shows it is waiting on devices, so the count starts again.
+        const idled = events.some((event) => event.type === "CpuIdle");
+        executedTotal = interrupted || idled ? 0 : executedTotal + ran;
+        if (idled) idling = true;
         else if (ran > 0 || interrupted) idling = false;
         const reason = stopReasonOf(events);
         if (reason) {

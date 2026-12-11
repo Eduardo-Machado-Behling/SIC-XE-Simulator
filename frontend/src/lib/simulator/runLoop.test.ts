@@ -393,3 +393,62 @@ describe("createRunLoop with lean batches", () => {
         expect(h.stops).toEqual([{ reason: "halted", error: undefined }]);
     });
 });
+
+describe("createRunLoop with a program driven by interrupts", () => {
+    const taken = (): ExecutionEvent => ({ type: "InterruptTaken", class: 4, icode: 1, from: 0, to: 0x200 });
+    const idle = (): ExecutionEvent => ({ type: "CpuIdle" });
+    const batch = (count: number): ExecutionEvent => ({ type: "BatchSummary", executed: count, undoable: 100 });
+
+    // Pause waits for the response in flight, so let it arrive.
+    const pauseAndWait = async (h: ReturnType<typeof harness>) => {
+        const paused = h.loop.pause();
+        await h.settle();
+        await paused;
+    };
+
+    it("never stops with limit when the CPU idles every frame and a 60 Hz interrupt wakes it", async () => {
+        // Each frame: the interrupt wakes the CPU, the handler and the frame's work run, the CPU idles again.
+        const h = harness({ speed: "max", autoStep: () => [taken(), batch(20_000), idle()] });
+        h.begin();
+        for (let frames = 0; frames < 100; frames += 1) {            // 2,000,000 instructions, twice the limit
+            await h.settle();
+            h.frame();
+        }
+        await h.settle();
+        expect(h.stops).toEqual([]);
+        expect(h.loop.running).toBe(true);
+        expect(h.requests.length).toBeGreaterThan(AUTO_PAUSE_AFTER / MAX_BATCH_LEAN);
+        await pauseAndWait(h);
+    });
+
+    it("still stops a busy loop after AUTO_PAUSE_AFTER instructions without an interrupt or an idle CPU", async () => {
+        const h = harness({ speed: "max", autoStep: (count) => [batch(count)] });
+        h.begin();
+        for (let frames = 0; h.loop.running && frames < 2000; frames += 1) {
+            await h.settle();
+            h.frame();
+        }
+        await h.settle();
+        expect(h.stops).toEqual([{ reason: "limit", error: undefined }]);
+    });
+
+    it("counts only the instructions since the last interrupt or idle CPU", async () => {
+        let responses = 0;
+        // 900,000 busy instructions, one interrupt, 900,000 more: no stop, though the sum is over the limit.
+        const h = harness({
+            speed: "max",
+            autoStep: () => {
+                responses += 1;
+                return responses === 45 ? [taken(), batch(20_000)] : [batch(20_000)];
+            },
+        });
+        h.begin();
+        for (let frames = 0; frames < 80; frames += 1) {
+            await h.settle();
+            h.frame();
+        }
+        await h.settle();
+        expect(h.stops).toEqual([]);
+        await pauseAndWait(h);
+    });
+});
