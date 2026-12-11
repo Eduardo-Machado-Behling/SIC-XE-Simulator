@@ -444,6 +444,9 @@ export default function EditorPage({ projectId }: PageProps) {
     const screenListenersRef = useRef(new Set<() => void>());
     const pendingRunEventsRef = useRef<ExecutionEvent[]>([]);
     const runFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    // The latest flushRunEvents and applyRunEvents (defined further down), for timers and device answers.
+    const flushRunEventsRef = useRef<() => void>(() => {});
+    const applyRunEventsRef = useRef<(events: ExecutionEvent[]) => void>(() => {});
     // Once every buffered event is in the state, the live map is the state's map again.
     useEffect(() => {
         if (pendingRunEventsRef.current.length > 0) return;
@@ -1181,8 +1184,6 @@ export default function EditorPage({ projectId }: PageProps) {
         pendingRunEventsRef.current.push(...events);
         if (runFlushTimerRef.current === null) runFlushTimerRef.current = setTimeout(() => flushRunEventsRef.current(), RUN_FLUSH_MS);
     }, [applyExecutionEvents, applyLive, flushRunEvents, followExecution]);
-    const flushRunEventsRef = useRef(flushRunEvents);
-    const applyRunEventsRef = useRef(applyRunEvents);
     useEffect(() => {
         flushRunEventsRef.current = flushRunEvents;
         applyRunEventsRef.current = applyRunEvents;

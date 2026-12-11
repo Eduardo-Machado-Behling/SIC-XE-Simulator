@@ -61,7 +61,7 @@ export function useToolDevices(options: {
     const eventsRef = useRef(onEvents);
     useEffect(() => { latest.current = { tools, maximizedOnScreen, captured }; eventsRef.current = onEvents; });
     const interrupt = useCallback(async (device: number, count = 1) => {
-        const answer = await simulator.interrupt(device, count);
+        const answer = await (count > 1 ? simulator.interrupt(device, count) : simulator.interrupt(device));
         if (answer?.events?.length) eventsRef.current?.(answer.events);
     }, [simulator]);
 
