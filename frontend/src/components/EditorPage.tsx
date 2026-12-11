@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Group, Panel, Separator } from "react-resizable-panels";
-import { Eraser, PanelRightClose, PanelRightOpen, Play, RotateCcw, StepForward } from "lucide-react";
+import { Eraser, FastForward, PanelRightClose, PanelRightOpen, Pause, Play, RotateCcw, StepForward } from "lucide-react";
 
 import { FileExplorer, type FileNode } from "@/components/FileExplorer";
 import { CodeEditor } from "@/components/CodeEditor";
@@ -13,7 +13,8 @@ import { TopBar } from "@/components/TopBar";
 import { Tabs } from "@/components/Tabs";
 import { StatusBar } from "@/components/StatusBar";
 import { ExecutionView } from "@/components/ExecutionView";
-import { DEFAULT_SPEED, type Speed } from "@/lib/simulator/speed";
+import { AUTO_PAUSE_AFTER, DEFAULT_SPEED, type Speed } from "@/lib/simulator/speed";
+import { createRunLoop, type RunLoop, type StopReason } from "@/lib/simulator/runLoop";
 import { ErrorModal } from "@/components/ErrorModal";
 import { useT } from "@/lib/i18n";
 import type { TraceLine } from "@/lib/simulator/macroBands";
@@ -238,6 +239,17 @@ export default function EditorPage({ projectId }: PageProps) {
 
     // Instructions per second of a continuous run; the run loop reads it every frame.
     const [speed, setSpeed] = useState<Speed>(DEFAULT_SPEED);
+    const speedRef = useRef<Speed>(DEFAULT_SPEED);
+    useEffect(() => {
+        speedRef.current = speed;
+    }, [speed]);
+    // A continuous run (Continue until HALT, Pause, an error or a wait for input).
+    const [running, setRunning] = useState(false);
+    const runLoopRef = useRef<RunLoop | null>(null);
+    const runHandlersRef = useRef<{
+        apply: (events: ExecutionEvent[]) => void;
+        onStop: (reason: StopReason, error?: unknown) => void;
+    }>({ apply: () => {}, onStop: () => {} });
 
     const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
     const t = useT();
@@ -260,7 +272,9 @@ export default function EditorPage({ projectId }: PageProps) {
         };
     }, [projectId]);
 
-    const applyExecutionEvents = useCallback((events: ExecutionEvent[], animateInstruction = true) => {
+    // `running`: the events come from a continuous run, which shows where the PC is now and
+    // skips the one-instruction animation.
+    const applyExecutionEvents = useCallback((events: ExecutionEvent[], animateInstruction = true, running = false) => {
         simulator.resolve(events, setMemory, setRegisters);
         if (events.some((event) => event.type === "ProgramAssembled" || event.type === "ProgramCleared")) {
             setSymbols(symbolsFromEvents(events));
@@ -295,11 +309,16 @@ export default function EditorPage({ projectId }: PageProps) {
             event.type === "RegisterWrite" && event.name === "PC",
         );
 
-        if (animateInstruction) {
+        if (running) {
+            setConsumedMemory([]);
+            if (pcWrite?.type === "RegisterWrite") setPc(pcWrite.value);
+        } else if (animateInstruction) {
             const fetched = events.findLast((event) =>
                 event.type === "InstructionFetched" && event.preview !== true,
             );
-            if (fetched?.type === "InstructionFetched") {
+            // An RD that waits for input is fetched and decoded but does not run: the PC stays on it.
+            const waitingForInput = events.some((event) => event.type === "InputRequested");
+            if (fetched?.type === "InstructionFetched" && !waitingForInput) {
                 const decoded = events.findLast((event) =>
                     event.type === "InstructionDecoded" && event.details.address === fetched.address,
                 );
@@ -321,6 +340,8 @@ export default function EditorPage({ projectId }: PageProps) {
             } else if (pcWrite?.type === "RegisterWrite") {
                 // Loading/assembling a file can set the entry PC without fetching an instruction.
                 setPc(pcWrite.value);
+            } else if (fetched?.type === "InstructionFetched") {
+                setPc(fetched.address);
             }
         } else {
             setPc(pcWrite?.type === "RegisterWrite" ? pcWrite.value : 0);
@@ -767,7 +788,14 @@ export default function EditorPage({ projectId }: PageProps) {
     // Simulator actions
     // --------------------------------------------------------
 
+    // Stops a continuous run and waits until no request of it is out, so what the next
+    // command shows is not overwritten by a batch that arrives later.
+    const stopRun = useCallback(async () => {
+        await runLoopRef.current?.pause();
+    }, []);
+
     const run = useCallback(async () => {
+        await stopRun();
         const linked = filesToLink(files, linkSet, activeFile, executionSourceFile, project?.architecture);
         const startFile = linked[0] ?? "";
         try {
@@ -837,7 +865,7 @@ export default function EditorPage({ projectId }: PageProps) {
             reportCommandError(error);
             console.error("Run failed:", error);
         }
-    }, [activeFile, applyExecutionEvents, executionSourceFile, files, folders, languageClient, linkSet, loadAddress, project, projectId, reportCommandError, simulator, t]);
+    }, [activeFile, applyExecutionEvents, executionSourceFile, files, folders, languageClient, linkSet, loadAddress, project, projectId, reportCommandError, simulator, stopRun, t]);
 
     // After a step or a reset, open the file the next instruction is in (a linked program
     // spans files). MASMAPRG.ASM of the Run's own file stays open when execution is there.
@@ -851,6 +879,7 @@ export default function EditorPage({ projectId }: PageProps) {
     }, [activeFile, executionSourceFile, files]);
 
     const step = useCallback(async () => {
+        if (runLoopRef.current?.running) return;
         consoleHandleRef.current?.log(t("term.stepping"), "info");
         try {
             const steps = await simulator.step();
@@ -862,7 +891,69 @@ export default function EditorPage({ projectId }: PageProps) {
         }
     }, [applyExecutionEvents, followExecution, reportCommandError, simulator, t]);
 
+    // Continue: runs the program at the speed of the panel until it stops.
+    const continueRun = useCallback(() => {
+        if (!runLoopRef.current) {
+            runLoopRef.current = createRunLoop({
+                step: (count) => simulator.step(count),
+                speed: () => speedRef.current,
+                apply: (events) => runHandlersRef.current.apply(events),
+                onStop: (reason, error) => runHandlersRef.current.onStop(reason, error),
+                frame: (callback) => requestAnimationFrame(callback),
+                cancelFrame: (id) => cancelAnimationFrame(id),
+            });
+        }
+        if (runLoopRef.current.running) return;
+        setRunning(true);
+        runLoopRef.current.start();
+    }, [simulator]);
+
+    const pauseRun = useCallback(() => {
+        void runLoopRef.current?.pause();
+    }, []);
+
+    const toggleRun = useCallback(() => {
+        if (running) pauseRun();
+        else continueRun();
+    }, [continueRun, pauseRun, running]);
+
+    // While running the terminal shows only the program's output and why it stopped,
+    // never the trace of each instruction.
+    useEffect(() => {
+        runHandlersRef.current = {
+            apply: (events) => {
+                applyExecutionEvents(events, false, true);
+                followExecution(events);
+                const output = events.filter((event) => event.type === "DeviceWrite");
+                if (output.length > 0) consoleHandleRef.current?.writeEvents(output);
+            },
+            onStop: (reason, error) => {
+                setRunning(false);
+                const log = consoleHandleRef.current?.log;
+                switch (reason) {
+                    case "halted":
+                        log?.(t("term.halted"), "success");
+                        break;
+                    case "paused":
+                        log?.(t("term.paused"), "warning");
+                        break;
+                    case "limit":
+                        log?.(t("term.autoPaused", { count: String(AUTO_PAUSE_AFTER) }), "warning");
+                        break;
+                    case "error":
+                        reportCommandError(error);
+                        break;
+                    case "input":
+                        break;
+                }
+            },
+        };
+    }, [applyExecutionEvents, followExecution, reportCommandError, t]);
+
+    useEffect(() => () => runLoopRef.current?.dispose(), []);
+
     const reset = useCallback(async () => {
+        await stopRun();
         if (instructionTimerRef.current) clearTimeout(instructionTimerRef.current);
         setConsumedMemory([]);
         consoleHandleRef.current?.log(t("term.resetting"), "warning");
@@ -874,10 +965,11 @@ export default function EditorPage({ projectId }: PageProps) {
         } catch (error) {
             reportCommandError(error);
         }
-    }, [applyExecutionEvents, followExecution, reportCommandError, simulator, t]);
+    }, [applyExecutionEvents, followExecution, reportCommandError, simulator, stopRun, t]);
 
     const clearMachine = useCallback(async () => {
         if (!window.confirm(t("top.clearConfirm"))) return;
+        await stopRun();
         if (instructionTimerRef.current) clearTimeout(instructionTimerRef.current);
         setConsumedMemory([]);
         consoleHandleRef.current?.log(t("term.clearing"), "warning");
@@ -893,7 +985,7 @@ export default function EditorPage({ projectId }: PageProps) {
         } catch (error) {
             reportCommandError(error);
         }
-    }, [applyExecutionEvents, reportCommandError, simulator, t]);
+    }, [applyExecutionEvents, reportCommandError, simulator, stopRun, t]);
 
     // --------------------------------------------------------
     // Console command handling
@@ -908,6 +1000,8 @@ export default function EditorPage({ projectId }: PageProps) {
                         [
                             ["run", t("term.helpRun")],
                             ["step", t("term.helpStep")],
+                            ["continue", t("term.helpContinue")],
+                            ["pause", t("term.helpPause")],
                             ["reset", t("term.helpReset")],
                             ["clear machine", t("term.helpClearMachine")],
                             ["clear", t("term.helpClear")],
@@ -925,7 +1019,16 @@ export default function EditorPage({ projectId }: PageProps) {
                     break;
 
                 case "step":
-                    step();
+                    if (running) handle.log(t("term.running"), "warning");
+                    else step();
+                    break;
+
+                case "continue":
+                    continueRun();
+                    break;
+
+                case "pause":
+                    pauseRun();
                     break;
 
                 case "reset":
@@ -941,7 +1044,7 @@ export default function EditorPage({ projectId }: PageProps) {
                     break;
             }
         },
-        [run, step, reset, clearMachine, t],
+        [run, step, reset, clearMachine, continueRun, pauseRun, running, t],
     );
 
     // --------------------------------------------------------
@@ -953,9 +1056,10 @@ export default function EditorPage({ projectId }: PageProps) {
             const key = event.key.toLowerCase();
             const commandKey = event.ctrlKey || event.metaKey;
 
-            if (event.key === "F5" || event.key === "F10") {
+            if (event.key === "F5" || event.key === "F8" || event.key === "F10") {
                 event.preventDefault();
                 if (event.key === "F5") run();
+                else if (event.key === "F8") toggleRun();
                 else step();
                 return;
             }
@@ -1000,7 +1104,7 @@ export default function EditorPage({ projectId }: PageProps) {
 
         window.addEventListener("keydown", handler);
         return () => window.removeEventListener("keydown", handler);
-    }, [activeFile, createFile, createFolder, renamePath, run, step, t]);
+    }, [activeFile, createFile, createFolder, renamePath, run, step, toggleRun, t]);
 
     // --------------------------------------------------------
     // Loading / error states
@@ -1057,6 +1161,9 @@ export default function EditorPage({ projectId }: PageProps) {
                 onLoadAddressChange={setLoadAddressText}
                 onRun={run}
                 onStep={step}
+                running={running}
+                onContinue={continueRun}
+                onPause={pauseRun}
                 onReset={reset}
                 onClear={clearMachine}
                 onOpenCommandPalette={() => setCommandPaletteOpen(true)}
@@ -1213,6 +1320,9 @@ export default function EditorPage({ projectId }: PageProps) {
                 actions={[
                     { id: "run", label: t("palette.run"), shortcut: "F5", icon: Play, onSelect: run },
                     { id: "step", label: t("palette.step"), shortcut: "F10", icon: StepForward, onSelect: step },
+                    running
+                        ? { id: "pause", label: t("palette.pause"), shortcut: "F8", icon: Pause, onSelect: pauseRun }
+                        : { id: "continue", label: t("palette.continue"), shortcut: "F8", icon: FastForward, onSelect: continueRun },
                     { id: "reset", label: t("palette.reset"), icon: RotateCcw, onSelect: reset },
                     { id: "clear", label: t("palette.clear"), icon: Eraser, onSelect: clearMachine },
                 ]}
