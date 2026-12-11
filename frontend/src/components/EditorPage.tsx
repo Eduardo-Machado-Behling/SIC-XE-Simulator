@@ -11,7 +11,11 @@ import { BottomPanel } from "@/components/BottomPanel";
 import { Console, type ConsoleHandle } from "@/components/Console";
 import { Toast } from "@/components/Toast";
 import { newToolId, readTools, writeTools } from "@/lib/tools/storage";
+import { registerBuiltinTools } from "@/lib/tools/builtin";
 import { toolDefinition, toolDefinitions, toolTabLabel, type ToolInstance } from "@/lib/tools/registry";
+import { useToolDevices } from "@/lib/tools/useToolDevices";
+
+registerBuiltinTools();
 import { CommandPalette } from "@/components/CommandPalette";
 import { TopBar } from "@/components/TopBar";
 import { Tabs } from "@/components/Tabs";
@@ -554,6 +558,11 @@ export default function EditorPage({ projectId }: PageProps) {
         }),
     ], [essentialTabs, tools, t]);
 
+    // The bottom panel's selected tab, for the Controller: keys count while Screen is maximised.
+    const [bottomTab, setBottomTab] = useState("terminal");
+    const toolDevices = useToolDevices({ simulator, tools, maximizedOnScreen: maximized && bottomTab === "screen" });
+    const { programLoaded } = toolDevices;
+
     const addTool = useCallback((kind: string) => {
         const definition = toolDefinition(kind);
         if (!definition || (definition.single && tools.some((tool) => tool.kind === kind))) return;
@@ -952,6 +961,7 @@ export default function EditorPage({ projectId }: PageProps) {
             applyExecutionEvents(steps);
             consoleHandleRef.current?.writeEvents(steps);
             consoleHandleRef.current?.log(t("term.loaded", { file: startFile }), "success");
+            programLoaded();
         } catch (error) {
             // The previous program's symbols no longer describe what is loaded.
             setSymbols(null);
@@ -969,7 +979,7 @@ export default function EditorPage({ projectId }: PageProps) {
             reportCommandError(error);
             console.error("Run failed:", error);
         }
-    }, [activeFile, applyExecutionEvents, executionSourceFile, files, folders, languageClient, linkSet, loadAddress, project, projectId, relocateInLinker, reportCommandError, simulator, stopRun, t]);
+    }, [activeFile, applyExecutionEvents, executionSourceFile, files, folders, languageClient, linkSet, loadAddress, project, projectId, programLoaded, relocateInLinker, reportCommandError, simulator, stopRun, t]);
 
     // After a step or a reset, open the file the next instruction is in (a linked program
     // spans files). MASMAPRG.ASM of the Run's own file stays open when execution is there.
@@ -1436,6 +1446,7 @@ export default function EditorPage({ projectId }: PageProps) {
                                     <BottomPanel
                                         maximized={maximized}
                                         onToggleMaximized={() => setFullScreen(!maximized)}
+                                        onSelectedChange={setBottomTab}
                                         terminal={
                                             <Console
                                                 onCommand={handleConsoleCommand}
@@ -1456,7 +1467,7 @@ export default function EditorPage({ projectId }: PageProps) {
                     />
 
                     <Panel defaultSize="30%" minSize="20%" maxSize="70%" inert={maximized}>
-                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} literals={literals} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} speed={speed} onSpeedChange={setSpeed} tools={tools} toolContext={{ simulator, projectId: project.id }} onChangeTool={changeTool} onRemoveTool={removeTool} onAddToolClick={() => setFinder("add")} selectedTab={rightTab} onSelectTab={setRightTab} />
+                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} literals={literals} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} speed={speed} onSpeedChange={setSpeed} tools={tools} toolContext={{ simulator, projectId: project.id, tools, interruptsUnavailable: toolDevices.interruptsUnavailable, controllerBytes: toolDevices.controllerBytes }} onChangeTool={changeTool} onRemoveTool={removeTool} onAddToolClick={() => setFinder("add")} selectedTab={rightTab} onSelectTab={setRightTab} />
                     </Panel>
                 </Group>
             </main>

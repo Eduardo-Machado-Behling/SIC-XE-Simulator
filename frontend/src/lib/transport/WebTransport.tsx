@@ -268,6 +268,14 @@ export class WebTransport implements SimulatorTransport {
         return normalizeExecutionEvents(await this.send<unknown>(command));
     }
 
+    async device(args: string): Promise<unknown> {
+        return this.send<unknown>(`device ${args}`);
+    }
+
+    async interrupt(device: number): Promise<void> {
+        await this.send<unknown>(`interrupt ${device.toString(16).toUpperCase().padStart(2, "0")}`);
+    }
+
     async reset(): Promise<ExecutionEvent[]> {
         return this.normalizeEventBatch(await this.send<unknown>("reset"));
     }

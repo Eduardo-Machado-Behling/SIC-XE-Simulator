@@ -23,6 +23,14 @@ export class Simulator {
     public async input(text: string): Promise<ExecutionEvent[]> {
         return this.transport!.input(text);
     }
+    /** `device <args>`: attach, detach or set a device; answers the attached list. */
+    public async device(args: string): Promise<unknown> {
+        return this.transport!.device(args);
+    }
+    /** Raises the I/O interrupt of device `device`. */
+    public async interrupt(device: number): Promise<void> {
+        return this.transport!.interrupt(device);
+    }
     public async reset(): Promise<ExecutionEvent[]> {
         return this.transport!.reset();
     }

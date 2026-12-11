@@ -15,7 +15,16 @@ export type ToolConfig = Record<string, unknown>;
 export type ToolInstance = { id: string; kind: ToolKind; config: ToolConfig };
 
 /** What a tool tab needs from the page. Later plans extend it (memory, registers, running...). */
-export type ToolContext = { simulator: Simulator; projectId: string };
+export type ToolContext = {
+    simulator: Simulator;
+    projectId: string;
+    /** Every tool of the project, for checks across tools (device numbers). */
+    tools: ToolInstance[];
+    /** The backend has no `interrupt` command yet: shown once, as a warning in the tool's tab. */
+    interruptsUnavailable: boolean;
+    /** Live button byte of each Controller tool, by tool id. */
+    controllerBytes: Record<string, number>;
+};
 
 export type ToolTabProps = {
     tool: ToolInstance;
