@@ -255,6 +255,31 @@ uses a `null` id.
   is `<path> is listed twice`. With several files every diagnostic line starts
   with its file (`sub.asm:3:1: error: ...`).
 - `step` executes one instruction.
+- `step <n>` executes up to `n` instructions (1 to 1000) and answers with the events of all of them,
+  stopping early at HALT, a wait for input or a breakpoint.
+- `step <n> lean` executes up to `n` instructions (1 to 20000) and answers with a summary instead of
+  one event per register and memory write, for fast continuous runs:
+
+  ```json
+  {"lean": true, "executed": 20000,
+   "registers": {"A": [0, 0, 5]},
+   "memory": [[4096, [1, 2, 3]]],
+   "events": [{"type": "DeviceWrite", "device": 5, "byte": 79}],
+   "undoable": 100}
+  ```
+
+  `registers` holds the final bytes of the registers that differ from before the batch (a register
+  written back to its old value is left out, so the timer's per-instruction `TIMER` write costs one
+  entry). `memory` is a sorted list of `[address, bytes]` ranges, adjacent bytes coalesced. `events`
+  lists, in order, the `DeviceWrite`, `InputRequested`, `ProgramHalted`, `BreakpointHit`,
+  `InterruptTaken` and `CpuIdle` events of the batch, then the last `InstructionFetched` (the preview of
+  the next instruction). `undoable` is how many instructions Step Back can still undo. A lean answer is
+  an object, not an array, and an error answer carries it as `error.lean` instead of `error.events`.
+  Replaying the full events or applying the summary gives the same registers and memory.
+- `undolimit` answers `{"limit": n}`, how many instructions Step Back can undo. The server reads
+  `SICXE_UNDO_LIMIT` once at start: a whole number of 0 or more, default 100; anything else is reported
+  on stderr and replaced by 100. With 0, Step Back is off. Only the history of the last `n` instructions
+  is kept, so a long run does not grow the server's memory.
 - `reset` resets registers and returns PC to the loaded program's entry point.
 - `clear` clears memory and assembler metadata, resets non-PC registers to
   zero, and returns PC to the loaded program's start address. Memory and
