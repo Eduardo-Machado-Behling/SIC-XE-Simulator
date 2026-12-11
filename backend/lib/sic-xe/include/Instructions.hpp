@@ -89,8 +89,8 @@ DECLARE_INSTRUCTION(SubInstruction, ValueOperand)
 DECLARE_INSTRUCTION(SubFInstruction, FloatOperand)
 DECLARE_INSTRUCTION(SubRInstruction, RegistersOperand)
 
-// TODO:
-//DECLARE_INSTRUCTION(SvcInstruction, ServiceNumberOperand)
+
+DECLARE_INSTRUCTION(SvcInstruction, ValueOperand)
 
 DECLARE_INSTRUCTION(TdInstruction, ValueOperand)
 DECLARE_INSTRUCTION(TioInstruction, NoneOperand)

@@ -63,6 +63,7 @@ InstructionSet::InstructionSet() {
         {"SUB", &m_sub},
         {"SUBF", &m_subf},
         {"SUBR", &m_subr},
+        {"SVC", &m_svc},
         {"TD", &m_td},
         {"TIO", &m_tio},
         {"TIX", &m_tix},
@@ -75,7 +76,7 @@ InstructionSet::InstructionSet() {
         const InstructionSpec& row = kInstructionTable[id];
         const auto implementation = implementations.find(row.mnemonic);
         if (implementation == implementations.end()) {
-            // An executable row must run; a non-executable one (SVC) may have no body at all.
+            // An executable row must run; a non-executable one may have no body at all.
             if (row.executable)
                 throw std::logic_error("No implementation for " + std::string(row.mnemonic));
             continue;

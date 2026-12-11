@@ -10,6 +10,7 @@
 
 #include "DecodedInstruction.hpp"
 #include "Devices.hpp"
+#include "Interrupts.hpp"
 #include "architecture/events/DeviceWrite.hpp"
 #include "memory/MemoryAccessor.hpp"
 #include "memory/RegisterAccessor.hpp"
@@ -138,7 +139,7 @@ bool CompRInstruction::execute(ExecutionContext& context, RegistersOperand opera
 
 bool DivInstruction::execute(ExecutionContext& context, ValueOperand operand) const {
     const auto divisor = operand.value.as_signed();
-    if (divisor == 0) throw std::domain_error("SIC/XE integer division by zero");
+    if (divisor == 0) throw interrupts::ProgramInterrupt(4, "SIC/XE integer division by zero");
     const auto dividend = read_register(context.registers, "A").as_signed();
     write_register(context.registers, "A", Word(dividend / divisor));
     return true;
@@ -146,7 +147,7 @@ bool DivInstruction::execute(ExecutionContext& context, ValueOperand operand) co
 
 bool DivRInstruction::execute(ExecutionContext& context, RegistersOperand operand) const {
     const auto divisor = read_register(context.registers, operand.r1).as_signed();
-    if (divisor == 0) throw std::domain_error("SIC/XE register division by zero");
+    if (divisor == 0) throw interrupts::ProgramInterrupt(4, "SIC/XE register division by zero");
     const auto dividend = read_register(context.registers, operand.r2).as_signed();
     write_register(context.registers, operand.r2, Word(dividend / divisor));
     return true;
@@ -399,15 +400,46 @@ DEFINE_UNIMPLEMENTED_INSTRUCTION(FixInstruction, NoneOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(FloatInstruction, NoneOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(HioInstruction, NoneOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(LdfInstruction, FloatOperand)
-DEFINE_UNIMPLEMENTED_INSTRUCTION(LpsInstruction, AddressOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(MulFInstruction, FloatOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(NormInstruction, NoneOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(SioInstruction, NoneOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(SskInstruction, AddressOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(StfInstruction, AddressOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(StiInstruction, AddressOperand)
-DEFINE_UNIMPLEMENTED_INSTRUCTION(StswInstruction, AddressOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(SubFInstruction, FloatOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(TioInstruction, NoneOperand)
 
 #undef DEFINE_UNIMPLEMENTED_INSTRUCTION
+
+// ---------------------------------------------------------------------------
+// System instructions (Beck, Appendix A and 6.2.1). Privilege is checked before they run.
+
+// LPS m loads SW, PC, A X L B S T (3 bytes each) and F (6) from the 30 bytes at m: how a handler
+// returns (LPS on its work area's old-SW block) and how a program enables interrupts.
+bool LpsInstruction::execute(ExecutionContext& context, AddressOperand operand) const {
+    std::vector<byte_t> block;
+    context.memory.read(operand.address.as_unsigned(), interrupts::CONTEXT_BYTES, block);
+    static const char* const NAMES[] = {"SW", "PC", "A", "X", "L", "B", "S", "T"};
+    std::size_t at = 0;
+    for (const char* name : NAMES) {
+        context.registers.write(name, std::vector<byte_t>(block.begin() + at, block.begin() + at + 3));
+        at += 3;
+    }
+    context.registers.write("F", std::vector<byte_t>(block.begin() + at, block.begin() + at + 6));
+    return true;
+}
+
+bool StswInstruction::execute(ExecutionContext& context, AddressOperand operand) const {
+    context.memory.write(operand.address.as_unsigned(), context.registers.read("SW"));
+    return true;
+}
+
+// SVC n raises a class I interrupt with ICODE n; it is taken right after this instruction when
+// class I is unmasked, and stays pending (in PEND) otherwise.
+bool SvcInstruction::execute(ExecutionContext& context, ValueOperand operand) const {
+    const std::uint32_t pending = Word::from_bytes(context.registers.peek("PEND")).as_unsigned();
+    const std::uint32_t next = (pending & ~(interrupts::PEND_SVC | interrupts::PEND_SVC_CODE)) |
+                               interrupts::PEND_SVC | ((operand.value.as_unsigned() & 0xF) << 4);
+    context.registers.write("PEND", Word(next).to_bytes());
+    return true;
+}

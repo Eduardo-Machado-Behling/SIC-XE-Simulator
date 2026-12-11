@@ -193,7 +193,7 @@ TEST(instruction_table_matches_cpu) {
       std::printf("  (%s: table says executable=%d)\n", std::string(row.mnemonic).c_str(), row.executable);
     CHECK(unimplemented != row.executable);
   }
-  CHECK(bound == 59);  // every row but SVC
+  CHECK(bound == 60);  // every row (SVC too, since interrupts)
 }
 
 // ---------------------------------------------------------------------------
@@ -673,6 +673,235 @@ TEST(privileged_instructions_are_flagged) {
     privileged += wanted;
   }
   CHECK(privileged == 10);
+}
+
+
+// ---------------------------------------------------------------------------
+// Interrupts, part 2: entry through Beck's work areas, LPS/STSW/SVC, program interrupts.
+// Work areas: I at 0x100, II at 0x130, III at 0x160, IV at 0x190; new SW +0, new PC +3, old SW +6,
+// old PC +9, then A X L B S T F. Handlers live at 0x200 and up, the main program below 0x100.
+static std::vector<nlohmann::json> interruptsIn(const nlohmann::json& events) {
+  std::vector<nlohmann::json> taken;
+  for (const auto& event : events) if (event["type"] == "InterruptTaken") taken.push_back(event);
+  return taken;
+}
+
+static std::string runToHalt(Machine& m, std::size_t limit = 200) {
+  try { m.arch.step(limit); } catch (const std::exception& e) { return e.what(); }
+  return "";
+}
+
+TEST(svc_enters_and_lps_returns) {
+  Machine m;
+  std::string s = R"(PROG START 0
+ LPS ENAB
+NEXT LDA #5
+ SVC 3
+AFTER HALT
+ENAB WORD 0x80F000
+ WORD NEXT
+ RESB 24
+ ORG 0x100
+ WORD 0x800000
+ WORD HANDLER
+ ORG 0x200
+HANDLER LDA 0x106
+ AND #255
+ STA ICW
+ LPS 0x106
+ICW WORD 0
+ END PROG
+)";
+  m.arch.load_file(s);
+  const std::size_t from = m.events.size();
+  CHECK(runToHalt(m).empty());
+  const nlohmann::json ev = m.events.events_since(from);
+  CHECK(countEvents(ev, "ProgramHalted") == 1);
+  CHECK(memoryHex(m, 0x20C, 3) == "000003");         // ICW, after the four instructions of HANDLER
+  CHECK(reg(m, "A") == 5);
+  const auto taken = interruptsIn(ev);
+  CHECK(taken.size() == 1);
+  if (taken.size() == 1) {
+    CHECK(taken[0]["class"] == 1 && taken[0]["icode"] == 3);
+    CHECK(taken[0]["to"] == 0x200);
+  }
+  CHECK(memoryHex(m, 0x109, 3) == "000008");         // the old PC: the address of HALT after SVC
+  CHECK(memoryHex(m, 0x106, 3) == "80F003");         // the old SW, ICODE set
+  CHECK(reg(m, "PEND") == 0);
+}
+
+TEST(svc_masked_stays_pending) {
+  Machine m;
+  std::string s = R"(PROG START 0
+ SVC 3
+ LPS ENAB
+AFTER HALT
+ENAB WORD 0x808000
+ WORD AFTER
+ RESB 24
+ ORG 0x100
+ WORD 0x800000
+ WORD HANDLER
+ ORG 0x200
+HANDLER LPS 0x106
+ END PROG
+)";
+  m.arch.load_file(s);
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(1) == 1);                        // SVC with class I masked: no entry
+  CHECK((reg(m, "PEND") & 1) == 1);
+  CHECK(interruptsIn(m.events.events_since(from)).empty());
+  CHECK(runToHalt(m).empty());                       // LPS unmasks it: taken at that boundary
+  const auto taken = interruptsIn(m.events.events_since(from));
+  CHECK(taken.size() == 1);
+  CHECK(reg(m, "PEND") == 0);
+}
+
+TEST(privileged_in_user_mode) {
+  const char* program = R"(PROG START 0
+ LPS ENAB
+NEXT RD DEV
+AFTER HALT
+DEV BYTE X'F1'
+ENAB WORD 0x004000
+ WORD NEXT
+ RESB 24
+ ORG 0x130
+ WORD 0x800000
+ WORD HANDLER
+ ORG 0x200
+HANDLER LDA 0x136
+ AND #255
+ STA ICW
+ HALT
+ICW WORD 0
+ END PROG
+)";
+  Machine m; std::string s = program; m.arch.load_file(s);
+  const std::size_t from = m.events.size();
+  CHECK(runToHalt(m).empty());
+  const auto taken = interruptsIn(m.events.events_since(from));
+  CHECK(taken.size() == 1);
+  if (taken.size() == 1) CHECK(taken[0]["class"] == 2 && taken[0]["icode"] == 1);
+  CHECK(memoryHex(m, 0x139, 3) == "000006");         // the old PC: after the RD
+  CHECK(memoryHex(m, 0x20A, 3) == "000001");         // ICODE 01 stored
+
+  // With class II masked the run stops, as an error, and SW is untouched.
+  Machine masked;
+  std::string t = program;
+  const std::size_t pos = t.find("0x004000");
+  t.replace(pos, 8, "0x000000");
+  masked.arch.load_file(t);
+  CHECK(contains(runToHalt(masked), "privileged instruction in user mode"));
+  CHECK(bytesOf(masked, "SW") == (std::vector<byte_t>{0x00, 0x00, 0x00}));
+}
+
+TEST(illegal_opcode_saves_its_own_address) {
+  const char* program = R"(PROG START 0
+ LPS ENAB
+NEXT BYTE X'8C'
+ BYTE 0
+ BYTE 0
+ HALT
+ENAB WORD 0x804000
+ WORD NEXT
+ RESB 24
+ ORG 0x130
+ WORD 0x800000
+ WORD HANDLER
+ ORG 0x200
+HANDLER LDA 0x136
+ AND #255
+ STA ICW
+ HALT
+ICW WORD 0
+ END PROG
+)";
+  Machine m; std::string s = program; m.arch.load_file(s);
+  const std::size_t from = m.events.size();
+  CHECK(runToHalt(m).empty());
+  const auto taken = interruptsIn(m.events.events_since(from));
+  CHECK(taken.size() == 1);
+  if (taken.size() == 1) CHECK(taken[0]["class"] == 2 && taken[0]["icode"] == 0);
+  CHECK(memoryHex(m, 0x139, 3) == "000003");         // the faulting instruction itself
+
+  Machine masked;
+  std::string t = program;
+  t.replace(t.find("0x804000"), 8, "0x800000");
+  masked.arch.load_file(t);
+  CHECK(contains(runToHalt(masked), "Unknown opcode"));
+}
+
+TEST(division_by_zero_code_04) {
+  const char* program = R"(PROG START 0
+ LPS ENAB
+NEXT LDA #7
+ DIV #0
+ HALT
+ENAB WORD 0x804000
+ WORD NEXT
+ RESB 24
+ ORG 0x130
+ WORD 0x800000
+ WORD HANDLER
+ ORG 0x200
+HANDLER LDS 0x136
+ HALT
+ END PROG
+)";
+  Machine m; std::string s = program; m.arch.load_file(s);
+  const std::size_t from = m.events.size();
+  CHECK(runToHalt(m).empty());
+  const auto taken = interruptsIn(m.events.events_since(from));
+  CHECK(taken.size() == 1);
+  if (taken.size() == 1) CHECK(taken[0]["class"] == 2 && taken[0]["icode"] == 4);
+  CHECK((reg(m, "S") & 0xFF) == 4);
+  CHECK(reg(m, "A") == 7);                           // DIV changed nothing
+
+  Machine masked;
+  std::string t = program;
+  t.replace(t.find("0x804000"), 8, "0x800000");
+  masked.arch.load_file(t);
+  CHECK(contains(runToHalt(masked), "division by zero"));
+}
+
+TEST(two_io_channels_lowest_first) {
+  Machine m;
+  std::string s = R"(PROG START 0
+ LPS ENAB
+NEXT LDA #1
+ HALT
+ENAB WORD 0x801000
+ WORD NEXT
+ RESB 24
+ ORG 0x190
+ WORD 0x800000
+ WORD HAND
+ ORG 0x200
+HAND LDA SEQ
+ MUL #16
+ STA SEQ
+ LDA 0x196
+ AND #255
+ ADD SEQ
+ STA SEQ
+ LPS 0x196
+SEQ WORD 0
+ END PROG
+)";
+  m.arch.load_file(s);
+  m.arch.raise_io(0x20);
+  m.arch.raise_io(0x10);
+  m.arch.raise_io(0x25);                             // the same channel again: it coalesces
+  CHECK(reg(m, "PEND") == 0x600);                    // channels 1 and 2
+  const std::size_t from = m.events.size();
+  CHECK(runToHalt(m).empty());
+  const auto taken = interruptsIn(m.events.events_since(from));
+  CHECK(taken.size() == 2);
+  if (taken.size() == 2) CHECK(taken[0]["icode"] == 1 && taken[1]["icode"] == 2 && taken[0]["class"] == 4);
+  CHECK(memoryHex(m, 0x200 + 8 * 3, 3) == "000012");
+  CHECK(reg(m, "PEND") == 0);
+  CHECK(reg(m, "A") == 1);
 }
 
 int main(int argc, char** argv) {

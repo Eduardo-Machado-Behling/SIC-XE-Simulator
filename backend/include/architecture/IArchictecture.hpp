@@ -60,6 +60,10 @@ public:
     // Queues bytes for the input device; RD reads them in order.
     virtual void provide_input(const std::vector<std::uint8_t>& bytes) = 0;
 
+    // A device signals the CPU: the I/O interrupt of its channel (the high hex digit of its number)
+    // becomes pending, and is taken at the next instruction boundary if class IV is unmasked.
+    virtual void raise_io(std::uint8_t device) = 0;
+
     virtual std::vector<ExecutionEvent> consume_events() = 0;
 
 	virtual std::vector<ExecutionEvent> load_file(std::string& string) = 0;

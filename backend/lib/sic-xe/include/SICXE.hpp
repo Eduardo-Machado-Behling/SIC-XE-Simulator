@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Devices.hpp"
+#include "Interrupts.hpp"
 #include "assembler/assembler.hpp"
 
 #include <unordered_map>
@@ -23,6 +24,7 @@ public:
 
     void provide_input(const std::vector<std::uint8_t>& bytes) override;
     void instruction_undone() override;
+    void raise_io(std::uint8_t device) override;
     std::vector<std::uint32_t> set_breakpoints(const std::vector<BreakpointSpec>& specs) override;
 
     std::vector<ExecutionEvent> consume_events() override;
@@ -51,6 +53,11 @@ private:
     std::unordered_set<std::uint32_t> m_breakpoints;
     std::vector<std::uint32_t> resolve_breakpoints();
     void initialize_registers();
+
+    // Interrupts (Beck 6.2.1): the entry sequence and the checks at an instruction boundary.
+    bool take_pending_interrupt();
+    void enter_interrupt(interrupts::Class cls, std::uint8_t icode, std::uint32_t clearsPending);
+    std::uint32_t register_value(const char* name) const;
 
     void load_hex_dump(const std::string& content);
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <exception>
 #include <memory>
 #include <optional>
 #include <regex>
@@ -12,6 +13,7 @@
 
 #include "DecodedInstruction.hpp"
 #include "InstructionSet.hpp"
+#include "memory/Memory.hpp"
 #include "LinkReportJson.hpp"
 #include "MacroReportJson.hpp"
 #include "architecture/ExecutionEvent.hpp"
@@ -22,6 +24,8 @@
 #include "architecture/events/ProgramCleared.hpp"
 #include "architecture/events/BreakpointHit.hpp"
 #include "architecture/events/InputRequested.hpp"
+#include "architecture/events/InterruptTaken.hpp"
+#include "architecture/events/InstructionExecuted.hpp"
 #include "architecture/events/ProgramHalted.hpp"
 #include "assembler/linker.hpp"
 #include "assembler/loader.hpp"
@@ -141,60 +145,170 @@ void SICXE::fetch_for_debugger(std::uint64_t address, bool preview) {
     m_memoryAccessor.fetch(address, fetchSize, m_buffer, sourceLine, preview, sourceFile);
 }
 
+namespace {
+
+// Bytes of the instruction at the start of `raw`, from its format.
+std::uint32_t instruction_length(const InstructionSet& set, const std::vector<byte_t>& raw) {
+    const InstructionData* data = set.findByOpcode(raw[0] & 0xFC);
+    if (data == nullptr || hasFormat(data->description.formats, InstructionFormat::Format1))
+        return 1;
+    if (hasFormat(data->description.formats, InstructionFormat::Format2))
+        return 2;
+    const bool sic = (raw[0] & 0x03) == 0;
+    return (!sic && (raw[1] & 0x10)) ? 4 : 3;
+}
+
+} // namespace
+
+std::uint32_t SICXE::register_value(const char* name) const {
+    return Word::from_bytes(m_registerAccessor.peek(name)).as_unsigned();
+}
+
+void SICXE::raise_io(std::uint8_t device) {
+    const std::uint32_t pending = register_value("PEND") | interrupts::pend_io(device >> 4);
+    m_registerAccessor.write("PEND", Word(pending).to_bytes());
+}
+
+// The entry sequence (Beck, Fig. 6.4): ICODE into the SW, then SW, PC and the registers into the
+// work area of the class, then the work area's new SW and PC into the CPU. All of it is register and
+// memory writes, so a client applies it and Step Back undoes it like an instruction.
+void SICXE::enter_interrupt(interrupts::Class cls, std::uint8_t icode, std::uint32_t clearsPending) {
+    const std::uint32_t area = interrupts::work_area(cls);
+    const std::uint32_t oldPc = register_value("PC");
+    const std::uint32_t oldSw = (register_value("SW") & ~interrupts::SW_ICODE) | icode;
+
+    std::vector<byte_t> incoming;
+    m_memoryAccessor.read(area + interrupts::NEW_SW, 6, incoming);   // new SW, new PC
+
+    std::vector<byte_t> context = Word(oldSw).to_bytes();
+    const std::vector<byte_t> pc = Word(oldPc).to_bytes();
+    context.insert(context.end(), pc.begin(), pc.end());
+    for (const char* name : {"A", "X", "L", "B", "S", "T", "F"}) {
+        const std::vector<byte_t>& value = m_registerAccessor.peek(name);
+        context.insert(context.end(), value.begin(), value.end());
+    }
+    m_memoryAccessor.write(area + interrupts::OLD_SW, context);
+
+    m_registerAccessor.write("SW", std::vector<byte_t>(incoming.begin(), incoming.begin() + 3));
+    m_registerAccessor.write("PC", std::vector<byte_t>(incoming.begin() + 3, incoming.begin() + 6));
+    if (clearsPending != 0)
+        m_registerAccessor.write("PEND", Word(register_value("PEND") & ~clearsPending).to_bytes());
+
+    m_instructionExecutor.execute(std::make_unique<architecture::events::InterruptTaken>(
+        static_cast<std::uint8_t>(cls), icode, oldPc, register_value("PC")));
+}
+
+// At an instruction boundary: the highest-priority pending interrupt that the SW's MASK allows.
+bool SICXE::take_pending_interrupt() {
+    const auto next = interrupts::next_pending(register_value("SW"), register_value("PEND"));
+    if (!next)
+        return false;
+    enter_interrupt(next->cls, next->icode, next->clears);
+    return true;
+}
+
 std::size_t SICXE::step(std::size_t count) {
     std::size_t executed = 0;
+    bool entered = false;   // an interrupt entry moved the PC without an instruction
     std::uint32_t lastPc = 0;
 
     // The editor needs the preview of the next instruction only once, after the batch.
     const auto preview = [&] {
-        if (executed > 0 && !m_halted)
-            fetch_for_debugger(Word::from_bytes(m_registerAccessor.read("PC")).as_unsigned(),
-                               /*preview=*/true);
+        if ((executed > 0 || entered) && !m_halted)
+            fetch_for_debugger(register_value("PC"), /*preview=*/true);
+    };
+    // Checked after an instruction or an entry, so Continue from a breakpoint runs it first and a
+    // batch that ends right before one cannot skip it.
+    const auto at_breakpoint = [&] {
+        const std::uint32_t nextPc = register_value("PC");
+        if (m_breakpoints.count(nextPc) == 0)
+            return false;
+        m_instructionExecutor.execute(std::make_unique<architecture::events::BreakpointHit>(nextPc));
+        return true;
     };
 
+    bool stop = false;
     try {
-        while (executed < count && !m_halted) {
-            const auto pc = Word::from_bytes(m_registerAccessor.read("PC")).as_unsigned();
+        // Signals that arrived while the machine was paused. A single Step that starts with one takes
+        // only the entry, so one click shows the jump to the handler.
+        if (take_pending_interrupt()) {
+            entered = true;
+            stop = at_breakpoint() || count == 1;
+        }
+
+        while (!stop && executed < count && !m_halted) {
+            const std::uint32_t pc = register_value("PC");
             lastPc = pc;
 
-            fetch_for_debugger(pc, /*preview=*/false);
-            const DecodedInstruction instruction(m_registerAccessor,
-                                                 m_memoryAccessor,
-                                                 m_set,
-                                                 m_buffer,
-                                                 m_instructionExecutor,
-                                                 pc);
+            enum class Phase { Fetch, Decode, Execute } phase = Phase::Fetch;
+            std::optional<DecodedInstruction> instruction;
+            std::optional<std::uint8_t> fault;   // a program interrupt of this instruction
+            std::exception_ptr original;
+            try {
+                fetch_for_debugger(pc, /*preview=*/false);
+                phase = Phase::Decode;
+                instruction.emplace(m_registerAccessor, m_memoryAccessor, m_set, m_buffer, m_instructionExecutor, pc);
 
-            // An RD with nothing to read waits, and nothing of it has run.
-            if (instruction.description != nullptr && instruction.description->mnemonic == "RD" &&
-                instruction.value_operand() == INPUT_DEVICE && m_devices.input.empty()) {
-                m_instructionExecutor.execute(
-                    std::make_unique<architecture::events::InputRequested>(INPUT_DEVICE));
-                break;
-            }
+                if (hasFlag(instruction->description->flags, InstructionFlags::Privileged) &&
+                    (register_value("SW") & interrupts::SW_MODE) == 0)
+                    throw interrupts::ProgramInterrupt(1, "privileged instruction in user mode");
 
-            instruction.execute(&m_devices);
-            ++executed;
-            ++m_devices.executed;
-            m_halted = instruction.description != nullptr &&
-                       instruction.description->mnemonic == "HALT";
-            if (m_halted) {
-                m_instructionExecutor.execute(
-                    std::make_unique<architecture::events::ProgramHalted>());
-            } else {
-                // Checked after an instruction, so Continue from a breakpoint runs it first
-                // and a batch that ends right before one cannot skip it.
-                const auto nextPc = Word::from_bytes(m_registerAccessor.read("PC")).as_unsigned();
-                if (m_breakpoints.count(nextPc) != 0) {
+                // An RD with nothing to read waits, and nothing of it has run.
+                if (instruction->description->mnemonic == "RD" && instruction->value_operand() == INPUT_DEVICE &&
+                    m_devices.input.empty()) {
                     m_instructionExecutor.execute(
-                        std::make_unique<architecture::events::BreakpointHit>(nextPc));
+                        std::make_unique<architecture::events::InputRequested>(INPUT_DEVICE));
                     break;
                 }
+
+                phase = Phase::Execute;
+                instruction->execute(&m_devices);
+            } catch (const interrupts::ProgramInterrupt& error) {
+                fault = error.code;
+                original = std::current_exception();
+            } catch (const UnimplementedInstruction&) {
+                fault = 0;
+                original = std::current_exception();
+            } catch (const MemoryOutOfBoundsException&) {
+                fault = 2;
+                original = std::current_exception();
+            }
+
+            if (fault) {
+                // Class II masked: nothing can continue this instruction, so stop with the error, as
+                // a run without interrupts always did (the SW stays as it was).
+                if ((register_value("SW") & interrupts::mask_bit(interrupts::Class::Program)) == 0)
+                    std::rethrow_exception(original);
+                // The saved PC: the faulting instruction itself when its length is not known (illegal
+                // instruction, a fetch out of range), else the next one.
+                const bool lengthKnown = *fault != 0 && !(phase == Phase::Fetch);
+                const std::uint32_t saved = lengthKnown ? pc + instruction_length(m_set, m_buffer) : pc;
+                if (register_value("PC") != saved)
+                    m_registerAccessor.write("PC", Word(saved).to_bytes());
+                m_instructionExecutor.execute(std::make_unique<architecture::events::InstructionExecuted>(
+                    instruction ? instruction->description : nullptr));
+                ++executed;
+                ++m_devices.executed;
+                enter_interrupt(interrupts::Class::Program, *fault, 0);
+                if (at_breakpoint())
+                    break;
+                continue;
+            }
+
+            ++executed;
+            ++m_devices.executed;
+            m_halted = instruction->description->mnemonic == "HALT";
+            if (m_halted) {
+                m_instructionExecutor.execute(std::make_unique<architecture::events::ProgramHalted>());
+            } else {
+                take_pending_interrupt();
+                if (at_breakpoint())
+                    break;
             }
         }
     } catch (...) {
         // Keep the editor on the instruction that failed, as a single step always did.
-        if (executed > 0 && !m_halted)
+        if ((executed > 0 || entered) && !m_halted)
             fetch_for_debugger(lastPc, /*preview=*/true);
         throw;
     }
