@@ -139,6 +139,15 @@ const en = {
     "cpu.pc": "Program counter",
     "cpu.pcAt": "Program counter: {address}",
 
+    "speed.title": "Speed",
+    "speed.presets": "Speed presets",
+    "speed.slider": "Speed (logarithmic scale)",
+    "speed.value": "Instructions per second",
+    "speed.unit": "/s",
+    "speed.max": "MAX",
+    "speed.readout": "{speed} instr/s",
+    "speed.readoutMax": "MAX (no waiting)",
+
     "asm.tab": "Assembler",
     "asm.symbolTable": "Symbol table",
     "asm.noSymbols": "No symbol table yet. Run a program to see the symbols the assembler defines.",
@@ -336,6 +345,15 @@ const pt: Record<MessageKey, string> = {
     "cpu.address": "Endereço",
     "cpu.pc": "Contador de programa",
     "cpu.pcAt": "Contador de programa: {address}",
+
+    "speed.title": "Velocidade",
+    "speed.presets": "Velocidades prontas",
+    "speed.slider": "Velocidade (escala logarítmica)",
+    "speed.value": "Instruções por segundo",
+    "speed.unit": "/s",
+    "speed.max": "MAX",
+    "speed.readout": "{speed} instr/s",
+    "speed.readoutMax": "MAX (sem espera)",
 
     "asm.tab": "Montador",
     "asm.symbolTable": "Tabela de símbolos",

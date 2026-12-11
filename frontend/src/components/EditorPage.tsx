@@ -13,6 +13,7 @@ import { TopBar } from "@/components/TopBar";
 import { Tabs } from "@/components/Tabs";
 import { StatusBar } from "@/components/StatusBar";
 import { ExecutionView } from "@/components/ExecutionView";
+import { DEFAULT_SPEED, type Speed } from "@/lib/simulator/speed";
 import { ErrorModal } from "@/components/ErrorModal";
 import { useT } from "@/lib/i18n";
 import type { TraceLine } from "@/lib/simulator/macroBands";
@@ -234,6 +235,9 @@ export default function EditorPage({ projectId }: PageProps) {
     const [symbols, setSymbols] = useState<AssemblySymbol[] | null>(null);
     const changeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const instructionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    // Instructions per second of a continuous run; the run loop reads it every frame.
+    const [speed, setSpeed] = useState<Speed>(DEFAULT_SPEED);
 
     const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
     const t = useT();
@@ -1188,7 +1192,7 @@ export default function EditorPage({ projectId }: PageProps) {
                     />
 
                     <Panel defaultSize="30%" minSize="20%" maxSize="70%">
-                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} />
+                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} speed={speed} onSpeedChange={setSpeed} />
                     </Panel>
                 </Group>
             </main>
