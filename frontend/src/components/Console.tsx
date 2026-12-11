@@ -31,8 +31,22 @@ function bytesText(bytes: number[]): string {
     return bytes.map((byte) => hex(byte, 2)).join(" ");
 }
 
+/** What a byte written to the output device looks like in the terminal. */
+export function deviceText(byte: number): string {
+    if (byte === 0x0a || byte === 0x00) return "\r\n";
+    if (byte >= 0x20 && byte <= 0x7e) return String.fromCharCode(byte);
+    return `<${hex(byte, 2)}>`;
+}
+
 export function eventLines(event: ExecutionEvent): { text: string; level: "info" | "success" | "warning" | "error" }[] {
     switch (event.type) {
+        case "ProgramHalted":
+            return [{ text: "HALT", level: "success" }];
+        case "InputRequested":
+            return [{ text: `Waiting for input on device ${hex(event.device, 2)}`, level: "warning" }];
+        // Output is written raw by writeEvents, not as a trace line.
+        case "DeviceWrite":
+            return [];
         case "ProgramAssembled":
             return [{ text: `Assembly complete · ${event.details.symbols.length} symbols`, level: "success" }];
         case "MacrosExpanded": {
@@ -87,6 +101,9 @@ export function eventLines(event: ExecutionEvent): { text: string; level: "info"
     }
 }
 
+// Terminals whose cursor sits after program output that did not end its line.
+const midLine = new WeakSet<XTerminal>();
+
 function attachHandle(terminal: XTerminal): ConsoleHandle {
     const colors = {
         info: "\x1b[38;5;110m",
@@ -94,15 +111,31 @@ function attachHandle(terminal: XTerminal): ConsoleHandle {
         warning: "\x1b[38;5;221m",
         error: "\x1b[38;5;203m",
     };
+    // Program output has no line end of its own: the next status line starts on a new line.
+    const startLine = () => {
+        if (midLine.has(terminal)) {
+            midLine.delete(terminal);
+            terminal.write("\r\n");
+        }
+    };
     return {
         write: (text) => terminal.write(text),
         log: (text, level = "info") => {
             const marker = level === "success" ? "✓" : level === "error" ? "✗" : level === "warning" ? "!" : "›";
+            startLine();
             terminal.write(`${colors[level]}${marker}\x1b[0m  ${text}\r\n`);
         },
         writeEvents: (events) => {
             for (const event of events) {
+                if (event.type === "DeviceWrite") {
+                    const text = deviceText(event.byte);
+                    terminal.write(text);
+                    if (text.endsWith("\n")) midLine.delete(terminal);
+                    else midLine.add(terminal);
+                    continue;
+                }
                 for (const line of eventLines(event)) {
+                    startLine();
                     const color = line.level === "success"
                         ? colors.success
                         : line.level === "warning"

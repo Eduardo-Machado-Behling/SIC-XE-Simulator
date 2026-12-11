@@ -258,8 +258,14 @@ export class WebTransport implements SimulatorTransport {
         return this.request<string[]>("/simulator/architectures");
     }
 
-    async step(): Promise<ExecutionEvent[]> {
-        return normalizeExecutionEvents(await this.send<unknown>("step"));
+    async step(count?: number): Promise<ExecutionEvent[]> {
+        const command = count === undefined ? "step" : `step ${count}`;
+        return normalizeExecutionEvents(await this.send<unknown>(command));
+    }
+
+    async input(text: string): Promise<ExecutionEvent[]> {
+        const command = text === "" ? "input" : `input ${text}`;
+        return normalizeExecutionEvents(await this.send<unknown>(command));
     }
 
     async reset(): Promise<ExecutionEvent[]> {
