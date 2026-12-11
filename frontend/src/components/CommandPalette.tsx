@@ -22,6 +22,8 @@ export type CommandPaletteProps = {
     /** Group heading, e.g. "Simulator". */
     heading: string;
     actions: CommandPaletteAction[];
+    /** Several headed groups, shown instead of `heading` and `actions` (a finder shaped as a tree). */
+    groups?: { heading: string; actions: CommandPaletteAction[] }[];
     placeholder?: string;
     emptyText?: string;
 };
@@ -35,6 +37,7 @@ export function CommandPalette({
     onOpenChange,
     heading,
     actions,
+    groups,
     placeholder = "Type a command…",
     emptyText = "No commands found.",
 }: CommandPaletteProps) {
@@ -57,8 +60,9 @@ export function CommandPalette({
                 <Command.List className="max-h-80 overflow-y-auto p-2">
                     <Command.Empty className="p-4 text-sm text-zinc-400">{emptyText}</Command.Empty>
 
-                    <Command.Group heading={heading} className="px-1 py-2 text-xs text-zinc-400">
-                        {actions.map(({ id, label, icon: Icon, onSelect, shortcut }) => (
+                    {(groups ?? [{ heading, actions }]).map((group) => (
+                    <Command.Group key={group.heading} heading={group.heading} className="px-1 py-2 text-xs text-zinc-400">
+                        {group.actions.map(({ id, label, icon: Icon, onSelect, shortcut }) => (
                             <Command.Item
                                 key={id}
                                 onSelect={() => {
@@ -73,6 +77,7 @@ export function CommandPalette({
                             </Command.Item>
                         ))}
                     </Command.Group>
+                    ))}
                 </Command.List>
             </Command>
         </div>
