@@ -58,6 +58,15 @@ struct InstructionSourceLocation {
   int line = 0;
 };
 
+// One literal placed in a pool (Beck 2.3.1): =C'EOF' at the address of its bytes.
+struct LiteralRow {
+  std::string text;               // normalized: =C'EOF', =X'05'
+  std::vector<byte_t> bytes;
+  std::int64_t address = 0;       // within its control section
+  int section = 0;                // index of the control section
+  int line = 0;                   // the LTORG, CSECT or END that placed the pool
+};
+
 // Everything the CodeMemory alone cannot express.
 struct AssemblyInfo {
   std::vector<Diagnostic> diagnostics;      // warnings and errors, ordered by line
@@ -70,6 +79,7 @@ struct AssemblyInfo {
   std::vector<SymbolLocation> symbolDefinitions;
   std::vector<SymbolReference> symbolReferences;
   std::vector<InstructionSourceLocation> instructionSourceMap;
+  std::vector<LiteralRow> literals;         // every pool entry, in address order per section
   std::string listing;                      // "ADDR  OBJECT  SOURCE" per statement
 };
 

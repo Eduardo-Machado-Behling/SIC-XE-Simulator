@@ -103,9 +103,39 @@ const char* registerFormAlias(std::string_view mnemonic) {
 }
 
 ExprPtr parseExprField(Ctx& c, const Field& f) {
+  if (!f.text.empty() && f.text.front() == '=') {
+    fail(c, f.col, "A literal can only be an instruction operand");
+    return nullptr;
+  }
   ExprPtr e = parseExpression(f.text, c.st.line, f.col, c.d);
   if (!e) c.st.valid = false;
   return e;
+}
+
+bool parseLiteral(Ctx& c, const Field& f, std::vector<byte_t>& out);
+
+// =C'..' / =X'..' as an instruction operand: becomes a reference to a hidden symbol that the
+// pool pre-pass of the assembler names and defines. Returns false after reporting.
+void parseLiteralOperand(Ctx& c, const Field& f) {
+  const std::string body = f.text.substr(1);  // after '='
+  const char kind = body.empty() ? '\0' : static_cast<char>(std::toupper(static_cast<unsigned char>(body[0])));
+  if (body.size() < 4 || (kind != 'C' && kind != 'X') || body[1] != '\'' || body.back() != '\'') {
+    fail(c, f.col, "Malformed literal '" + f.text + "'");
+    return;
+  }
+  std::vector<byte_t> bytes;
+  if (!parseLiteral(c, {body, f.col + 1}, bytes)) return;
+  std::string text = "=";
+  text += kind;
+  text += '\'';
+  text += kind == 'X' ? toUpper(body.substr(2)) : body.substr(2);
+  c.st.literalText = text;
+  c.st.literalBytes = std::move(bytes);
+  auto node = std::make_shared<ExprNode>();
+  node->kind = ExprNode::Kind::Symbol;
+  node->name = text;
+  node->column = f.col;
+  c.st.expr = node;
 }
 
 void parseMemoryOperand(Ctx& c) {
@@ -117,8 +147,13 @@ void parseMemoryOperand(Ctx& c) {
     t.remove_prefix(1);
     ++col;
   }
-  c.st.expr = parseExpression(t, c.st.line, col, c.d);
-  if (!c.st.expr) c.st.valid = false;
+  if (!t.empty() && t[0] == '=') {
+    if (c.st.mode != AddrMode::Simple) fail(c, col - 1, "A literal cannot be immediate or indirect");
+    else parseLiteralOperand(c, c.f[0]);
+  } else {
+    c.st.expr = parseExpression(t, c.st.line, col, c.d);
+    if (!c.st.expr) c.st.valid = false;
+  }
   if (c.f.size() == 2) {
     const int indexRegister = parseRegister(c, c.f[1]);
     if (indexRegister < 0) return;
@@ -177,6 +212,7 @@ void parseDirectiveOperands(Ctx& c) {
   Statement& st = c.st;
   switch (*st.directive) {
     case DirectiveKind::Nobase:
+    case DirectiveKind::Ltorg:
     case DirectiveKind::Csect: arity(c, 0, 0); break;
     case DirectiveKind::Extdef:
     case DirectiveKind::Extref:
@@ -219,6 +255,24 @@ void parseDirectiveOperands(Ctx& c) {
 }
 
 }  // namespace
+
+std::optional<std::vector<byte_t>> literalBytes(std::string_view text) {
+  if (text.size() < 5 || text[0] != '=' || text[2] != '\'' || text.back() != '\'') return std::nullopt;
+  const char kind = text[1];
+  const std::string_view body = text.substr(3, text.size() - 4);
+  std::vector<byte_t> out;
+  if (kind == 'C') {
+    for (char ch : body) out.push_back(static_cast<byte_t>(ch));
+    return out;
+  }
+  if (kind != 'X' || body.size() % 2 != 0) return std::nullopt;
+  for (std::size_t i = 0; i < body.size(); i += 2) {
+    if (!std::isxdigit(static_cast<unsigned char>(body[i])) || !std::isxdigit(static_cast<unsigned char>(body[i + 1])))
+      return std::nullopt;
+    out.push_back(static_cast<byte_t>(std::stoi(std::string(body.substr(i, 2)), nullptr, 16)));
+  }
+  return out;
+}
 
 std::optional<Statement> parseLine(std::string_view line, int lineNo, Diagnostics& diags) {
   while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.remove_suffix(1);

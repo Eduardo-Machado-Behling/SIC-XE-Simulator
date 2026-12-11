@@ -68,7 +68,10 @@ is not connected) always stop the run.
   and, at 0, raises class III. It does not run while idle.
 - **Idle.** An SW with IDLE = 1 stops execution. Only an I/O interrupt wakes the CPU; if class IV is masked, nothing can,
   and the run stops with a message.
-- **Signals.** Typing a line signals channel F (device F1). The terminal command `interrupt 10` signals the channel of
+- **Signals.** The terminal command `input <text>` sends a line to the program (device F1) at any time and signals
+  channel F. Channel F means "F1 has unread input": it stays pending while bytes are queued, and an `RD` that empties
+  the queue clears it, so a line typed while the handler waits in `RD` does not interrupt a second time. (When a program
+  waits in an `RD` outside a handler, the "F1 ›" prompt takes a plain line as input.) The terminal command `interrupt 10` signals the channel of
   device 10 (the high hex digit, here 1). Future devices use the same path.
 
 ## Seeing it
@@ -86,7 +89,8 @@ interrupt is taken.
 2. `STI` starts the timer at 300 instructions.
 3. `SVC 3` runs the class I handler, which writes `[SVC 3]` with `WD`.
 4. The main loop counts laps in `COUNT`.
-5. A typed line signals channel F; the class IV handler reads it with `RD` and writes it back.
+5. `input OK` in the terminal (while the program runs) signals channel F; the class IV handler reads the line with `RD`
+   and writes it back.
 6. The timer reaches 0: the class III handler writes `[TIMER]` and stops with `HALT`.
 
 Output for the line `OK`: `[SVC 3]`, `OK`, `[TIMER]`, one per line. Run it at load address 0: the work areas have

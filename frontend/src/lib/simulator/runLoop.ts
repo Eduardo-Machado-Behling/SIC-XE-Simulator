@@ -20,6 +20,8 @@ export interface RunLoopDeps {
     step: (count: number, lean: boolean) => Promise<ExecutionEvent[]>;
     /** The speed, read every frame, so a change applies from the next frame. */
     speed: () => Speed;
+    /** Called with the frame time on every frame of a run, before that frame's batch (the Clock tool). */
+    beforeBatch?: (now: number) => void;
     /** Shows the events of one response. */
     apply: (events: ExecutionEvent[]) => void;
     /** The run ended; `error` is set for "error". */
@@ -149,6 +151,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     function tick(now: number) {
         frameId = null;
         if (!running) return;
+        deps.beforeBatch?.(now);
 
         const elapsed = lastFrame === null ? 0 : now - lastFrame;
         lastFrame = now;

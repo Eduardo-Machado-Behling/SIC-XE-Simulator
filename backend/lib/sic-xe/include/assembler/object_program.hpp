@@ -39,6 +39,13 @@ struct InstructionNote {
   std::string text;         // the statement, e.g. "+JSUB DOBRA"
 };
 
+// A literal in one of the section's pools (Beck 2.3.1), for the UI's literal table.
+struct LiteralEntry {
+  std::string text;                  // normalized: =C'EOF'
+  std::vector<std::uint8_t> bytes;
+  std::size_t address = 0;           // section-relative, where the pool put its bytes
+};
+
 struct ControlSection {
   std::string name;
   std::size_t start = 0;    // operand of START/ENTRY; 0 for CSECT
@@ -57,6 +64,7 @@ struct ControlSection {
   int endOperandLine = 0;                                    // line of an END that names a transfer address
   std::string sourceFile;
   std::vector<InstructionNote> notes;
+  std::vector<LiteralEntry> literals;
 };
 
 struct ObjectProgram {

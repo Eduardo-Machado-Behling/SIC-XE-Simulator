@@ -141,21 +141,26 @@ static std::vector<BreakpointSpec> parse_breakpoints(const std::string& text) {
 }
 
 // TODO: this a Jerry-rig, a Jury-rig, a Makeshift solution, a MacGyver, a Quick fix, a Kludge, ...
-enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP, INPUT, BACK, BREAKPOINTS, INTERRUPT, TIMERBASE, UNDOLIMIT };
+enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP, INPUT, BACK, BREAKPOINTS, INTERRUPT, TIMERBASE, UNDOLIMIT, DEVICE, POKE };
 
 constexpr std::size_t MAX_STEP_COUNT = 10000;
 constexpr std::size_t MAX_LEAN_STEP_COUNT = 20000;
 
 const std::vector<std::pair<std::regex, Command>> patterns = {
     {std::regex{R"(^load \$([0-9a-fA-F-]{36})/([0-9a-fA-F-]{36})$)"}, Command::LOAD_PROJECT},
-    // load [@<hex address>] %<path> [%<path> ...]; paths are separated by " %".
-    {std::regex{R"(^load (?:@([0-9a-fA-F]+) )?%(.+)$)"}, Command::LOAD_FILE},
+    // load [@<hex address>] [relocate ]%<path> [%<path> ...]; paths are separated by " %".
+    // "relocate" makes the linker relocate (the loader is then absolute).
+    {std::regex{R"(^load (?:@([0-9a-fA-F]+) )?(?:(relocate) )?%(.+)$)"}, Command::LOAD_FILE},
     {std::regex{R"(^reset$)"}, Command::RESET},
     {std::regex{R"(^clear$)"}, Command::CLEAR},
     // step [<count>] [lean]; a count is 1..10000, or 1..20000 for a lean batch (checked below).
     {std::regex{R"(^step(?: ([0-9]{1,6}))?( lean)?$)"}, Command::STEP},
     // input [<text>]; the text is the rest of the line, as typed (no text is an empty line).
     {std::regex{R"(^input(?: (.*))?$)"}, Command::INPUT},
+    // device attach <dd> latch|clock | detach <dd> | set <dd> <hh>; the simulator parses the rest.
+    {std::regex{R"(^device(?: (.*))?$)"}, Command::DEVICE},
+    // poke <hex address> <hex bytes>; the simulator parses the rest.
+    {std::regex{R"(^poke(?: (.*))?$)"}, Command::POKE},
     {std::regex{R"(^back$)"}, Command::BACK},
     // interrupt <hex device>; timerbase <n>: the argument is checked in the handler, for its own message.
     {std::regex{R"(^interrupt(?: (.*))?$)"}, Command::INTERRUPT},
@@ -249,7 +254,8 @@ void Server::setup_ws() {
                                 if (address.size() > 8)
                                     throw std::runtime_error("load address out of range");
                                 std::vector<std::string> paths;
-                                const std::string list = match[2];
+                                const std::string list = match[3];
+                                const bool relocateInLinker = match[2].matched;
                                 for (std::size_t from = 0;;) {
                                     const std::size_t next = list.find(" %", from);
                                     paths.push_back(list.substr(from, next == std::string::npos ? std::string::npos : next - from));
@@ -258,7 +264,7 @@ void Server::setup_ws() {
                                     from = next + 2;
                                 }
                                 const EventBatch batch = simulator.load_files(
-                                    paths, address.empty() ? 0 : std::stoull(address, nullptr, 16));
+                                    paths, address.empty() ? 0 : std::stoull(address, nullptr, 16), relocateInLinker);
                                 response = {{"id", id}, {"result", batch.serialize()}};
                                 break;
                             }
@@ -287,6 +293,15 @@ void Server::setup_ws() {
                                     const EventBatch batch = simulator.step(count);
                                     response = {{"id", id}, {"result", batch.events}};
                                 }
+                                break;
+                            }
+                            case Command::POKE: {
+                                const EventBatch batch = simulator.poke(match[1].str());
+                                response = {{"id", id}, {"result", batch.events}};
+                                break;
+                            }
+                            case Command::DEVICE: {
+                                response = {{"id", id}, {"result", simulator.device(match[1].str())}};
                                 break;
                             }
                             case Command::BREAKPOINTS: {

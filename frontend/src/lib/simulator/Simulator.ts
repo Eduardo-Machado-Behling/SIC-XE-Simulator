@@ -28,6 +28,14 @@ export class Simulator {
     public async input(text: string): Promise<ExecutionEvent[]> {
         return this.transport!.input(text);
     }
+    /** `device <args>`: attach, detach or set a device; answers the attached list. */
+    public async device(args: string): Promise<unknown> {
+        return this.transport!.device(args);
+    }
+    /** Writes bytes into memory (`poke`), answering the MemoryWrite events. */
+    public async poke(address: number, bytes: number[]): Promise<ExecutionEvent[]> {
+        return this.transport!.poke(address, bytes);
+    }
     public async stepBack(): Promise<ExecutionEvent[]> {
         return expandStepBack(await this.transport!.stepBack());
     }
@@ -106,8 +114,8 @@ export class Simulator {
         return this.transport!.loadFile(file)
     }
 
-    public loadFiles(files: string[], loadAddress: number): Promise<ExecutionEvent[]> {
-        return this.transport!.loadFiles(files, loadAddress);
+    public loadFiles(files: string[], loadAddress: number, relocateInLinker = false): Promise<ExecutionEvent[]> {
+        return this.transport!.loadFiles(files, loadAddress, relocateInLinker);
     }
 
     private constructor() {

@@ -102,15 +102,52 @@ describe("EditorPage linking", () => {
         typeAddress("1000");
 
         await user.click(screen.getByRole("button", { name: "Run · 2 files" }));
-        await waitFor(() => expect(fake.loadFiles).toHaveBeenCalledWith(["main.asm", "sub.asm"], 0x1000));
+        await waitFor(() => expect(fake.loadFiles).toHaveBeenCalledWith(["main.asm", "sub.asm"], 0x1000, false));
         expect(fake.loadFile).not.toHaveBeenCalled();
+    });
+
+    const chooseVariant = (label: string) =>
+        fireEvent.change(screen.getByRole("combobox", { name: "Link variant" }), { target: { value: label } });
+
+    it("sends the chosen link variant with the next Run, and remembers it", async () => {
+        const user = await openPage();
+        await user.click(await screen.findByRole("switch", { name: "Include sub.asm in the link" }));
+        await user.click(screen.getByRole("switch", { name: "Include main.asm in the link" }));
+        typeAddress("1000");
+        chooseVariant("linker-relocator");
+
+        await user.click(screen.getByRole("button", { name: "Run · 2 files" }));
+        await waitFor(() => expect(fake.loadFiles).toHaveBeenLastCalledWith(["main.asm", "sub.asm"], 0x1000, true));
+        await waitFor(() => expect(readLinkSettings("demo").relocateInLinker).toBe(true));
+
+        chooseVariant("linker");
+        await user.click(screen.getByRole("button", { name: "Run · 2 files" }));
+        await waitFor(() => expect(fake.loadFiles).toHaveBeenLastCalledWith(["main.asm", "sub.asm"], 0x1000, false));
+    });
+
+    it("restores the stored link variant when the project opens", async () => {
+        localStorage.setItem("sicxe.link.demo", JSON.stringify({ linkSet: [], loadAddress: 0, relocateInLinker: true }));
+        await openPage();
+        await waitFor(() => expect((screen.getByRole("combobox", { name: "Link variant" }) as HTMLSelectElement).value).toBe("linker-relocator"));
+    });
+
+    it("shows the variant of the last link in the Linker tab, not the one now selected", async () => {
+        fake.loadFiles.mockResolvedValueOnce([{ ...linkedEvent(), details: { ...linkedEvent().details, mode: "linker-relocator" as const } }]);
+        const user = await openPage();
+        await linkedRun(user);
+        chooseVariant("linker-relocator");
+        await user.click(screen.getByRole("tab", { name: "Linker" }));
+        expect(await screen.findByText(/Variant: linker-relocator/)).toBeTruthy();
+        chooseVariant("linker");
+        expect(screen.getByText(/Variant: linker-relocator/)).toBeTruthy();
+        expect(screen.queryByText(/Variant: linker only/)).toBeNull();
     });
 
     it("remembers the switches and the address for the project", async () => {
         const user = await openPage();
         await user.click(await screen.findByRole("switch", { name: "Include sub.asm in the link" }));
         typeAddress("200");
-        await waitFor(() => expect(readLinkSettings("demo")).toEqual({ linkSet: ["sub.asm"], loadAddress: 0x200 }));
+        await waitFor(() => expect(readLinkSettings("demo")).toEqual({ linkSet: ["sub.asm"], loadAddress: 0x200, relocateInLinker: false }));
     });
 
     it("opens a section's file at its first line when its band in the .out is clicked", async () => {

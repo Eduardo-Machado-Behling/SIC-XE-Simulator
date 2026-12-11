@@ -7,6 +7,7 @@ import type { LinkReport } from "@/lib/simulator/ExecutionEvent";
 
 const report: LinkReport = {
     loadAddress: 0x4000,
+    mode: "linker",
     estab: [
         { section: "PROGA", symbol: "", address: 0x0, length: 0x63, file: "proga.asm" },
         { section: "PROGA", symbol: "LISTA", address: 0x40, length: 0, file: "proga.asm" },
@@ -39,6 +40,13 @@ describe("LinkerView", () => {
             ["PROGB", "", "000063", "00007F", "progb.asm"],
         ]);
         expect(screen.getByText("Load address 004000")).toBeTruthy();
+    });
+
+    it("states which variant made the last link", () => {
+        const { rerender } = render(<LinkerView linked={report} onSelectStep={() => {}} />);
+        expect(screen.getByText("Variant: linker only (the loader relocates)")).toBeTruthy();
+        rerender(<LinkerView linked={{ ...report, mode: "linker-relocator" }} onSelectStep={() => {}} />);
+        expect(screen.getByText("Variant: linker-relocator (the linker relocates; absolute loader)")).toBeTruthy();
     });
 
     it("groups the trace by pass and shows each field before and after", async () => {

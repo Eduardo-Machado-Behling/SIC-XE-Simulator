@@ -21,7 +21,8 @@ std::string hex6(std::size_t value) {
 }  // namespace
 
 json linkReportJson(const LinkResult& linked, const LoadResult& loaded,
-                    const std::vector<std::pair<std::string, std::string>>& objects, std::size_t loadAddress) {
+                    const std::vector<std::pair<std::string, std::string>>& objects, std::size_t loadAddress,
+                    bool relocateInLinker) {
   json estab = json::array();
   for (const EstabEntry& e : linked.estab)
     estab.push_back({{"section", validUtf8(e.section)}, {"symbol", validUtf8(e.symbol)}, {"address", e.address},
@@ -52,7 +53,8 @@ json linkReportJson(const LinkResult& linked, const LoadResult& loaded,
                      {"file", ""}, {"line", 0}, {"address", step.address}, {"before", step.before},
                      {"after", step.after}, {"symbol", ""}});
 
-  return {{"estab", estab}, {"objects", objectTexts}, {"out", out}, {"trace", trace}, {"loadAddress", loadAddress}};
+  return {{"estab", estab}, {"objects", objectTexts}, {"out", out}, {"trace", trace}, {"loadAddress", loadAddress},
+          {"mode", relocateInLinker ? "linker-relocator" : "linker"}};
 }
 
 }  // namespace sicxe

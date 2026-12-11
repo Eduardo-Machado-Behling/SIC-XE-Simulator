@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import EditorPage from "@/components/EditorPage";
 import type { ConsoleHandle } from "@/components/Console";
+import { translate } from "@/lib/i18n";
 import type { ArchitectureInfo } from "@/lib/simulator/ArchitectureInfo";
 import type { ExecutionEvent } from "@/lib/simulator/ExecutionEvent";
 
@@ -185,6 +186,25 @@ describe("EditorPage interrupts", () => {
         await act(async () => term.props.onCommand?.("interrupt 10", handle()));
         await waitFor(() => expect(fake.interrupt).toHaveBeenCalledWith(0x10));
         expect(logs().some((text) => /channel 1/i.test(text))).toBe(true);
+    });
+
+    it("sends program input from the terminal at any time, as typed, and shows what it caused", async () => {
+        fake.input.mockResolvedValue([{ type: "RegisterWrite", name: "PEND", value: [0x80, 0, 0], old_value: [0, 0, 0] }]);
+        const user = await openPage();
+        await run(user);
+        fake.step.mockReturnValue(new Promise(() => {}));
+        await user.click(screen.getByRole("button", { name: "Continue" }));      // a program running, waiting for nothing
+        await act(async () => term.props.onCommand?.("input OK now", handle()));
+        await waitFor(() => expect(fake.input).toHaveBeenCalledWith("OK now"));
+        await waitFor(() => expect(fake.resolve).toHaveBeenCalled());
+        await act(async () => term.props.onCommand?.("input", handle()));
+        await waitFor(() => expect(fake.input).toHaveBeenLastCalledWith(""));
+        expect(term.logs.some((log) => log.level === "error")).toBe(false);
+    });
+
+    it("lists input in the help, in both languages", () => {
+        expect(translate("en", "term.helpInput")).toMatch(/input/);
+        expect(translate("pt", "term.helpInput")).toMatch(/input/);
     });
 
     it("refuses a bad device without asking the simulator", async () => {

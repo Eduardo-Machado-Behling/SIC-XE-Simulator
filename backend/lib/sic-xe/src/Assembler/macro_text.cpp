@@ -23,6 +23,17 @@ const std::string& actualAt(const std::vector<std::string>& actuals, int index) 
                                                                         : none;
 }
 
+// True when `line[i]` is a parameter that the next piece continues without a gap: another
+// parameter, or text starting with a word character. Only a "->" in the source produces
+// that pair (a matched word always ends at a non-word character), so the display form
+// writes the "->" back.
+bool joinsNext(const PieceLine& line, std::size_t i) {
+  if (line[i].kind != Piece::Kind::Param || i + 1 >= line.size()) return false;
+  const Piece& next = line[i + 1];
+  return next.kind == Piece::Kind::Param ||
+         (next.kind == Piece::Kind::Text && !next.text.empty() && isWordChar(next.text.front()));
+}
+
 }  // namespace
 
 // ---- text helpers -------------------------------------------------------------
@@ -98,10 +109,14 @@ PieceLine textLine(std::string_view text) { return {{Piece::Kind::Text, std::str
 
 std::string displayForm(const PieceLine& line, bool nested) {
   std::string out;
-  for (const Piece& p : line) {
+  for (std::size_t k = 0; k < line.size(); ++k) {
+    const Piece& p = line[k];
     switch (p.kind) {
       case Piece::Kind::Text: out += p.text; break;
-      case Piece::Kind::Param: out += markerText(p, nested); break;
+      case Piece::Kind::Param:
+        out += markerText(p, nested);
+        if (joinsNext(line, k)) out += "->";
+        break;
       case Piece::Kind::Serial: out += ".SER"; break;
     }
   }
@@ -145,10 +160,14 @@ std::string serialText(int serial) {
 
 std::string outputText(const PieceLine& line, int serial) {
   std::string out;
-  for (const Piece& p : line) {
+  for (std::size_t k = 0; k < line.size(); ++k) {
+    const Piece& p = line[k];
     switch (p.kind) {
       case Piece::Kind::Text: out += p.text; break;
-      case Piece::Kind::Param: out += markerText(p, true); break;
+      case Piece::Kind::Param:
+        out += markerText(p, true);
+        if (joinsNext(line, k)) out += "->";
+        break;
       case Piece::Kind::Serial: out += serialText(serial); break;
     }
   }
@@ -167,6 +186,10 @@ PieceLine toPieces(std::string_view line, const FormalLookup& lookup) {
     return i;
   };
   const std::size_t codeEnd = codeOf(line).size();
+  // Beck's "->" right after a parameter joins it to the text that follows; it makes no text.
+  auto skipJoin = [&](std::size_t& at) {
+    if (at + 1 < codeEnd && line[at] == '-' && line[at + 1] == '>') at += 2;
+  };
   bool inQuote = false;
   std::size_t i = 0;
   while (i < codeEnd) {
@@ -191,6 +214,9 @@ PieceLine toPieces(std::string_view line, const FormalLookup& lookup) {
       } else if (auto param = lookup(word, i + 1)) {
         flushText();
         out.push_back(*param);
+        i = end;
+        skipJoin(i);
+        continue;
       } else {
         text += line.substr(i, end - i);
       }
@@ -208,10 +234,12 @@ PieceLine toPieces(std::string_view line, const FormalLookup& lookup) {
     if (param) {
       flushText();
       out.push_back(*param);
+      i = end;
+      skipJoin(i);
     } else {
       text += word;
+      i = end;
     }
-    i = end;
   }
   text += line.substr(codeEnd);  // the comment, as written
   flushText();

@@ -179,5 +179,27 @@ export default function wsLean(ctx) {
         client.close();
       }
     });
+
+    it('carries the memory a program writes in the PPU range', async () => {
+      // The tile map is at 0x80000 (524288): the Screen redraws from these writes. The program stores a counter there in a loop.
+      const program = ['P START 0', ' LDA #1', 'LOOP +STA TILE', ' ADD #1', ' J LOOP', 'TILE EQU 524288', ' END P', ''].join('\n');
+      const client = await openLoaded(ctx, program);
+      try {
+        const response = await client.command('step 20000 lean');
+        assert.ok(response.result, JSON.stringify(response.error));
+        assert.equal(response.result.executed, 20000);
+        const range = response.result.memory.find(([address, bytes]) => address <= 0x80000 && 0x80000 < address + bytes.length);
+        assert.ok(range, `no memory range covers 0x80000: ${JSON.stringify(response.result.memory)}`);
+        const [address, bytes] = range;
+        const stored = bytes.slice(0x80000 - address, 0x80000 - address + 3);
+        const a = response.result.registers.A;
+        assert.equal(stored.length, 3);
+        // The last STA stored A before the ADD that follows it, so the counter in memory is one behind A (or equal at a batch edge).
+        const word = (b) => b[0] * 65536 + b[1] * 256 + b[2];
+        assert.ok([0, 1].includes(word(a) - word(stored)), `memory ${word(stored)}, A ${word(a)}`);
+      } finally {
+        client.close();
+      }
+    });
   });
 }

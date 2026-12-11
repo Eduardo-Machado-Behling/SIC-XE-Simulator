@@ -286,6 +286,15 @@ export class WebTransport implements SimulatorTransport {
         return normalizeExecutionEvents(await this.send<unknown>(command));
     }
 
+    async device(args: string): Promise<unknown> {
+        return this.send<unknown>(`device ${args}`);
+    }
+
+    async poke(address: number, bytes: number[]): Promise<ExecutionEvent[]> {
+        const hex = bytes.map((byte) => byte.toString(16).toUpperCase().padStart(2, "0")).join("");
+        return normalizeExecutionEvents(await this.send<unknown>(`poke ${address.toString(16).toUpperCase()} ${hex}`));
+    }
+
     async stepBack(): Promise<ExecutionEvent[]> {
         return normalizeExecutionEvents(await this.send<unknown>("back"));
     }
@@ -332,8 +341,8 @@ export class WebTransport implements SimulatorTransport {
         return this.loadFiles([file], 0);
     }
 
-    async loadFiles(files: string[], loadAddress: number): Promise<ExecutionEvent[]> {
-        const batch = await this.send<unknown>(loadCommand(files, loadAddress));
+    async loadFiles(files: string[], loadAddress: number, relocateInLinker = false): Promise<ExecutionEvent[]> {
+        const batch = await this.send<unknown>(loadCommand(files, loadAddress, relocateInLinker));
         return this.normalizeEventBatch(batch);
     }
 

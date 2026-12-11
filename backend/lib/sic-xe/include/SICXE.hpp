@@ -28,10 +28,16 @@ public:
     void set_timer_base(std::uint32_t n) override;
     std::vector<std::uint32_t> set_breakpoints(const std::vector<BreakpointSpec>& specs) override;
 
+    void attach_device(std::uint8_t device, const std::string& kind) override;
+    void detach_device(std::uint8_t device) override;
+    void set_device(std::uint8_t device, std::uint8_t value) override;
+    std::vector<AttachedDeviceInfo> attached_devices() const override;
+
     std::vector<ExecutionEvent> consume_events() override;
     std::vector<ExecutionEvent> load_file(std::string& content) override;
     std::vector<ExecutionEvent> load_files(const std::vector<SourceFile>& files,
-                                           std::uint32_t loadAddress) override;
+                                           std::uint32_t loadAddress,
+                                           bool relocateInLinker = false) override;
 
 private:
     ArchitectureInfo m_info;

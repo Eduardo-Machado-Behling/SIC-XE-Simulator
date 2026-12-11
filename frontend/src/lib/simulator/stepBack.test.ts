@@ -42,7 +42,7 @@ describe("nextStepBackDepth", () => {
     });
 
     it("starts again after a load, a link or a clear", () => {
-        const assembled: ExecutionEvent = { type: "ProgramAssembled", details: { symbols: [] } };
+        const assembled: ExecutionEvent = { type: "ProgramAssembled", details: { symbols: [], literals: [] } };
         const cleared: ExecutionEvent = { type: "ProgramCleared" };
         expect(nextStepBackDepth(5, [assembled])).toBe(0);
         expect(nextStepBackDepth(5, [cleared])).toBe(0);

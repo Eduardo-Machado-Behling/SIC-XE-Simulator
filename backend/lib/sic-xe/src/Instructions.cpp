@@ -358,8 +358,16 @@ std::uint8_t device_number(ValueOperand operand) {
 
 bool RdInstruction::execute(ExecutionContext& context, ValueOperand operand) const {
     const auto device = device_number(operand);
-    if (device != INPUT_DEVICE)
-        not_connected(device);
+    if (device != INPUT_DEVICE) {
+        const auto attached = context.devices ? context.devices->attached.find(device)
+                                              : std::map<std::uint8_t, AttachedDevice>::iterator{};
+        if (context.devices == nullptr || attached == context.devices->attached.end())
+            not_connected(device);
+        auto bytes = context.registers.read("A");
+        bytes.back() = attached->second.kind == AttachedDevice::Kind::Latch ? attached->second.value : 0;
+        context.registers.write("A", bytes);
+        return true;
+    }
     if (context.devices == nullptr || context.devices->input.empty())
         throw std::runtime_error("RD: no input available on device F1");
 
@@ -369,13 +377,26 @@ bool RdInstruction::execute(ExecutionContext& context, ValueOperand operand) con
     context.devices->consumed.push_back({context.devices->executed, bytes.back()});
     context.devices->input.pop_front();
     context.registers.write("A", bytes);
+    // Channel F means "F1 has unread input": once the queue is empty there is nothing to signal.
+    if (context.devices->input.empty()) {
+        const auto pend = Word::from_bytes(context.registers.read("PEND")).as_unsigned();
+        const auto cleared = pend & ~interrupts::pend_io(0xF);
+        if (cleared != pend)
+            context.registers.write("PEND", Word(cleared).to_bytes());
+    }
     return true;
 }
 
 bool WdInstruction::execute(ExecutionContext& context, ValueOperand operand) const {
     const auto device = device_number(operand);
-    if (device != OUTPUT_DEVICE)
-        not_connected(device);
+    if (device != OUTPUT_DEVICE) {
+        if (context.devices == nullptr || context.devices->attached.count(device) == 0)
+            not_connected(device);
+        auto& attached = context.devices->attached.at(device);
+        if (attached.kind == AttachedDevice::Kind::Latch)
+            attached.value = context.registers.read("A").back();
+        return true;
+    }
     if (context.devices == nullptr)
         throw std::runtime_error("WD: no devices are connected");
 
@@ -387,9 +408,10 @@ bool WdInstruction::execute(ExecutionContext& context, ValueOperand operand) con
 
 bool TdInstruction::execute(ExecutionContext& context, ValueOperand operand) const {
     const auto device = device_number(operand);
-    if (device != INPUT_DEVICE && device != OUTPUT_DEVICE)
+    if (device != INPUT_DEVICE && device != OUTPUT_DEVICE &&
+        (context.devices == nullptr || context.devices->attached.count(device) == 0))
         not_connected(device);
-    set_condition_code(context.registers, CC_LESS);  // both devices are always ready
+    set_condition_code(context.registers, CC_LESS);  // every device is always ready
     return true;
 }
 

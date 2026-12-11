@@ -1,8 +1,10 @@
 #pragma once
 // The linker: Beck's linkage editor (3.4.1). Two passes over the control sections of the
 // assembled files. Pass 1 places the sections one after another and builds the ESTAB;
-// pass 2 resolves every modification record against it. The result is one relocatable
-// program, relative to 0, that a relocating loader can put anywhere (loader.hpp).
+// pass 2 resolves every modification record against it. By default the result is one
+// relocatable program, relative to 0, that a relocating loader can put anywhere
+// (loader.hpp). With LinkOptions::relocate the linker itself starts at the load address:
+// the program is absolute, has no M records, and the loader moves nothing.
 
 #include <cstddef>
 #include <cstdint>
@@ -60,12 +62,23 @@ struct SymbolRow {
   bool relative = false;
 };
 
+// A literal of some section, with its address in the linked program (like SymbolRow: the
+// loader's address is added by the caller unless the program is absolute).
+struct LinkedLiteral {
+  std::string section;
+  std::string text;
+  std::vector<std::uint8_t> bytes;
+  std::size_t address = 0;
+  std::string file;
+};
+
 struct LinkResult {
   ObjectProgram linked;               // one section, named after the entry section
   std::vector<OriginRange> origins;   // which file and section each byte range came from
   std::vector<EstabEntry> estab;
   std::vector<LinkStep> trace;
   std::vector<SymbolRow> symbols;       // every label of every section, for the editor's table
+  std::vector<LinkedLiteral> literals;  // every pool entry, for the editor's literal table
   std::vector<FixedField> fixedFields;  // the loader refuses them at a nonzero load address
   std::vector<FileDiagnostic> diagnostics;
 
@@ -76,8 +89,13 @@ struct LinkResult {
   }
 };
 
+struct LinkOptions {
+  bool relocate = false;          // true: the linker relocates with the load address
+  std::size_t loadAddress = 0;    // used only with `relocate`; 0 changes nothing
+};
+
 // The ENTRY file goes first; the other files keep the order given. With errors, `linked`
 // holds what was built so far.
-LinkResult link(std::vector<LinkInput> inputs);
+LinkResult link(std::vector<LinkInput> inputs, const LinkOptions& options = {});
 
 }  // namespace sicxe

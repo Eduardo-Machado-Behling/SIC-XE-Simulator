@@ -14,7 +14,8 @@ export function linkBands(report: LinkReport, t: Translate): LinkBand[] {
     return report.out.bands.map((band, index) => {
         const row = report.estab.find((entry) => entry.symbol === "" && `${entry.file} · ${entry.section}` === band.label);
         const [file = "", section = ""] = row ? [row.file, row.section] : band.label.split(" · ");
-        const start = report.loadAddress + (row?.address ?? 0);
+        // The linker-relocator already put the ESTAB at the load address.
+        const start = (report.mode === "linker-relocator" ? 0 : report.loadAddress) + (row?.address ?? 0);
         return {
             from: band.firstLine,
             to: band.lastLine,

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <cstdio>
+#include <functional>
 #include <exception>
 #include <string>
 #include <vector>
@@ -432,6 +433,86 @@ TEST(rd_and_wd_use_the_rightmost_byte_of_a) {
 }
 
 // ---------------------------------------------------------------------------
+// Attachable devices: a latch holds the last byte set (RD never waits), a clock reads 0.
+static std::string errorOf(const std::function<void()>& action) {
+  try { action(); } catch (const std::runtime_error& e) { return e.what(); }
+  return "";
+}
+
+TEST(latch_rd_returns_the_latest_value_without_waiting) {
+  Machine m;
+  std::string s = "P START 0\n LDA #0\n TD PAD\n RD PAD\n HALT\nPAD BYTE X'10'\n END P\n";
+  m.arch.load_file(s);
+  m.arch.attach_device(0x10, "latch");
+  m.arch.set_device(0x10, 0xA5);
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(10) == 4);
+  CHECK(countEvents(m.events.events_since(from), "InputRequested") == 0);
+  CHECK(Word::from_bytes(m.registerAccessor.read("A")).as_unsigned() == 0xA5);
+}
+
+TEST(latch_td_is_ready_and_wd_stores_the_rightmost_byte) {
+  Machine m;
+  std::string s = "P START 0\n +LDA #4660\n WD PAD\n HALT\nPAD BYTE X'10'\n END P\n";  // 0x001234
+  m.arch.load_file(s);
+  m.arch.attach_device(0x10, "latch");
+  m.arch.step(10);
+  const auto devices = m.arch.attached_devices();
+  CHECK(devices.size() == 1);
+  if (devices.size() == 1) CHECK(devices[0].device == 0x10 && devices[0].kind == "latch" && devices[0].value == 0x34);
+}
+
+TEST(clock_reads_zero_is_ready_and_ignores_writes) {
+  Machine m;
+  std::string s = "P START 0\n LDA #7\n RD CLK\n WD CLK\n HALT\nCLK BYTE X'20'\n END P\n";
+  m.arch.load_file(s);
+  m.arch.attach_device(0x20, "clock");
+  m.arch.step(10);
+  CHECK(Word::from_bytes(m.registerAccessor.read("A")).as_unsigned() == 0);   // RD loaded 0 into the rightmost byte
+  const auto devices = m.arch.attached_devices();
+  CHECK(devices.size() == 1 && devices[0].kind == "clock" && devices[0].value == 0);
+}
+
+TEST(unattached_device_keeps_its_error_and_detach_restores_it) {
+  Machine m;
+  std::string s = "P START 0\n RD PAD\nPAD BYTE X'10'\n END P\n";
+  m.arch.load_file(s);
+  CHECK(contains(errorOf([&] { m.arch.step(1); }), "device 10 is not connected"));
+  m.arch.attach_device(0x10, "latch");
+  m.arch.detach_device(0x10);
+  m.arch.reset();  // the failed RD advanced PC
+  CHECK(contains(errorOf([&] { m.arch.step(1); }), "device 10 is not connected"));
+}
+
+TEST(device_commands_report_their_errors) {
+  Machine m;
+  CHECK(errorOf([&] { m.arch.attach_device(0xF1, "latch"); }) == "device F1 and 05 are reserved for the terminal");
+  CHECK(errorOf([&] { m.arch.attach_device(0x05, "clock"); }) == "device F1 and 05 are reserved for the terminal");
+  CHECK(errorOf([&] { m.arch.attach_device(0x2a, "joystick"); }) == "device 2A cannot be attached as joystick");
+  m.arch.attach_device(0x2a, "latch");
+  CHECK(errorOf([&] { m.arch.attach_device(0x2A, "clock"); }) == "device 2A is already attached");
+  CHECK(errorOf([&] { m.arch.detach_device(0x30); }) == "device 30 is not attached");
+  CHECK(errorOf([&] { m.arch.set_device(0x30, 1); }) == "device 30 is not attached");
+  m.arch.attach_device(0x30, "clock");
+  CHECK(errorOf([&] { m.arch.set_device(0x30, 1); }) == "device 30 is a clock and has no value to set");
+}
+
+TEST(load_and_clear_detach_devices_but_reset_keeps_them) {
+  Machine m;
+  std::string s = "P START 0\n HALT\n END P\n";
+  m.arch.load_file(s);
+  m.arch.attach_device(0x10, "latch");
+  m.arch.set_device(0x10, 9);
+  m.arch.reset();
+  CHECK(m.arch.attached_devices().size() == 1);
+  std::string again = "P START 0\n HALT\n END P\n";
+  m.arch.load_file(again);
+  CHECK(m.arch.attached_devices().empty());
+  m.arch.attach_device(0x10, "latch");
+  m.arch.clear();
+  CHECK(m.arch.attached_devices().empty());
+}
+
 // Step back: undo one completed instruction, with its registers, memory, HALT and input.
 // Steps back one instruction the way Simulator::step_back does; returns the inverse writes.
 static nlohmann::json stepBack(Machine& m, std::size_t floor, bool& ok) {
@@ -1380,6 +1461,42 @@ TEST(undoable_counts_the_instructions_step_back_can_still_undo) {
   m.events.set_undo_limit(5);
   m.events.trim();
   CHECK(m.events.undoable(floor) == 5);
+}
+
+// ---------------------------------------------------------------------------
+// Channel F means "device F1 has unread input": an RD that empties the queue clears its PEND bit.
+static const char* READ_F1 = "P START 0\n RD IN\n RD IN\n HALT\nIN BYTE X'F1'\n END P\n";
+
+TEST(rd_that_empties_the_f1_queue_clears_channel_f) {
+  Machine m; std::string s = READ_F1; m.arch.load_file(s);
+  m.arch.provide_input({'A'});
+  m.arch.raise_io(0xF1);
+  m.arch.raise_io(0x10);                                        // another channel: not F1's business
+  CHECK(Word::from_bytes(m.registerAccessor.read("PEND")).as_unsigned() == (0x800000u | 0x200u));
+  CHECK(m.arch.step(1) == 1);                                   // the RD takes the last byte
+  CHECK(Word::from_bytes(m.registerAccessor.read("PEND")).as_unsigned() == 0x200u);
+}
+
+TEST(rd_that_leaves_input_keeps_channel_f) {
+  Machine m; std::string s = READ_F1; m.arch.load_file(s);
+  m.arch.provide_input({'A', 'B'});
+  m.arch.raise_io(0xF1);
+  m.arch.step(1);                                               // one byte is left
+  CHECK(Word::from_bytes(m.registerAccessor.read("PEND")).as_unsigned() == 0x800000u);
+  m.arch.step(1);
+  CHECK(Word::from_bytes(m.registerAccessor.read("PEND")).as_unsigned() == 0u);
+}
+
+TEST(step_back_over_the_rd_that_cleared_channel_f_sets_it_again) {
+  Machine m; std::string s = READ_F1; m.arch.load_file(s);
+  m.arch.provide_input({'A'});
+  m.arch.raise_io(0xF1);
+  const std::size_t floor = m.events.cursor();
+  m.arch.step(1);
+  bool ok = false;
+  stepBack(m, floor, ok);
+  CHECK(ok);
+  CHECK(Word::from_bytes(m.registerAccessor.read("PEND")).as_unsigned() == 0x800000u);
 }
 
 int main(int argc, char** argv) {

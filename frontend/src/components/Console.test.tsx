@@ -50,6 +50,7 @@ describe("Console eventLines for MacrosExpanded", () => {
 describe("Console eventLines for ProgramLinked", () => {
     const report = (estab: { section: string; symbol: string }[], loadAddress: number) => ({
         loadAddress,
+        mode: "linker" as const,
         estab: estab.map((row) => ({ ...row, address: 0, length: 0, file: "main.asm" })),
         objects: [],
         out: { name: "PROG", text: "", bands: [] },

@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { SymbolTable } from "@/components/SymbolTable";
+import type { AssemblyLiteral } from "@/lib/simulator/ExecutionEvent";
 
 describe("SymbolTable", () => {
     it("says no symbol table is available, without claiming nothing was run", () => {
@@ -81,5 +82,31 @@ describe("SymbolTable of a linked program", () => {
     it("looks as before when the symbols carry no section", () => {
         render(<SymbolTable symbols={[{ name: "FIRST", value: 0x1000 }]} />);
         expect(screen.queryAllByRole("rowheader")).toHaveLength(0);
+    });
+});
+
+describe("SymbolTable literal table", () => {
+    const literals: AssemblyLiteral[] = [
+        { name: "=C'EOF'", value: "454F46", length: 3, address: 3, section: "P", file: "a.asm" },
+        { name: "=X'05'", value: "05", length: 1, address: 0x1009, section: "P", file: "a.asm" },
+    ];
+
+    it("lists each literal with its value, length and address under the symbols", () => {
+        render(<SymbolTable symbols={[{ name: "FIRST", value: 0 }]} literals={literals} />);
+
+        const table = screen.getByRole("table", { name: "Literal table (LITTAB)" });
+        const headers = within(table).getAllByRole("columnheader").map((cell) => cell.textContent);
+        expect(headers).toEqual(["Literal", "Value", "Length", "Address"]);
+        const rows = within(table).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell").map((cell) => cell.textContent));
+        expect(rows).toEqual([
+            ["=C'EOF'", "454F46", "3", "000003"],
+            ["=X'05'", "05", "1", "001009"],
+        ]);
+        expect(screen.getByRole("table", { name: "Symbol table" })).toBeTruthy();
+    });
+
+    it("is not shown when the program has no literals", () => {
+        render(<SymbolTable symbols={[{ name: "FIRST", value: 0 }]} literals={[]} />);
+        expect(screen.queryByRole("table", { name: "Literal table (LITTAB)" })).toBeNull();
     });
 });

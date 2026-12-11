@@ -40,7 +40,9 @@ public:
 
     EventBatch load_file(const std::string& filepath);
     // Links the files (the ENTRY file first, then this order) and loads them at loadAddress.
-    EventBatch load_files(const std::vector<std::string>& filepaths, std::uint64_t loadAddress);
+    // With relocateInLinker the linker relocates and the loader is absolute (the variant "ligador-relocador").
+    EventBatch load_files(const std::vector<std::string>& filepaths, std::uint64_t loadAddress,
+                          bool relocateInLinker = false);
 
     const std::unordered_set<std::string>& ListAvailableArchitectures();
     const ArchitectureInfo* currentInfo();
@@ -59,6 +61,14 @@ public:
 
     // Gives the program a line for device F1: the characters as Latin-1 bytes, then X'00'.
     EventBatch input(const std::string& text);
+
+    // `device attach <dd> latch|clock`, `detach <dd>`, `set <dd> <hh>` (the text after "device
+    // "). Answers {"devices": [{"device", "kind", "value"}]}, the attached list after the command.
+    nlohmann::json device(const std::string& args);
+
+    // `poke <hex address> <hex bytes>` (the text after "poke "): writes the bytes into memory with
+    // MemoryWrite events. The PPU tool uses it to load a data preset.
+    EventBatch poke(const std::string& args);
 
     std::size_t event_count() const noexcept;
     EventBatch event_batch(std::size_t from) const;

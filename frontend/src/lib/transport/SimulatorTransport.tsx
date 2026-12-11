@@ -18,6 +18,10 @@ export interface SimulatorTransport {
     undoLimit(): Promise<number>;
     /** Gives the program one line for device F1 (an empty line is allowed). */
     input(text: string): Promise<ExecutionEvent[]>;
+    /** `device attach <dd> latch|clock`, `detach <dd>` or `set <dd> <hh>` (the text after "device "). */
+    device(args: string): Promise<unknown>;
+    /** `poke <address> <bytes>`: writes bytes into memory; answers the MemoryWrite events. */
+    poke(address: number, bytes: number[]): Promise<ExecutionEvent[]>;
     /** Undoes the last executed instruction; the answer holds a StepBack event. */
     stepBack(): Promise<ExecutionEvent[]>;
     /** Replaces the breakpoints; the answer is the resolved addresses, ascending. */
@@ -32,8 +36,11 @@ export interface SimulatorTransport {
     architectures(): Promise<string[]>;
     loadProject(sessionId: string, projectId: string): Promise<LoadProjectResponse>;
     loadFile(file: string): Promise<ExecutionEvent[]>;
-    /** Links `files` (the ENTRY file first) and loads the program at `loadAddress`. */
-    loadFiles(files: string[], loadAddress: number): Promise<ExecutionEvent[]>;
+    /**
+     * Links `files` (the ENTRY file first) and loads the program at `loadAddress`. With
+     * `relocateInLinker` the linker relocates and the loader is absolute.
+     */
+    loadFiles(files: string[], loadAddress: number, relocateInLinker?: boolean): Promise<ExecutionEvent[]>;
 }
 
 export interface SimulatorProblem {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <memory>
 #include <optional>
@@ -122,6 +123,7 @@ void SICXE::clear() {
     m_breakpoints.clear();  // the specs stay for the next load
     m_halted = false;
     m_devices.input.clear();
+    m_devices.attached.clear();
     m_devices.consumed.clear();
     m_devices.executed = 0;
 
@@ -370,7 +372,7 @@ std::size_t SICXE::step(std::size_t count) {
 }
 
 std::vector<ExecutionEvent> SICXE::load_file(std::string& content) {
-    return load_files({{"", content}}, 0);
+    return load_files({{"", content}}, 0, false);
 }
 
 void SICXE::load_hex_dump(const std::string& content) {
@@ -410,7 +412,8 @@ std::string formatForFile(const std::string& path, const std::vector<sicxe::Diag
 } // namespace
 
 std::vector<ExecutionEvent> SICXE::load_files(const std::vector<SourceFile>& files,
-                                              std::uint32_t loadAddress) {
+                                              std::uint32_t loadAddress,
+                                              bool relocateInLinker) {
     // Loading establishes a fresh memory/register/assembler state. These
     // mutations are recorded before parsing so a failed load still reports
     // the cleared state to the client through the websocket error response.
@@ -458,12 +461,14 @@ std::vector<ExecutionEvent> SICXE::load_files(const std::vector<SourceFile>& fil
             inputs.push_back({file.path, std::move(assembled.object)});
         }
 
-        const sicxe::LinkResult linked = sicxe::link(std::move(inputs));
+        // Linker-relocator: the linker starts at the load address, so the program is absolute
+        // and the loader (which only relocates a program that starts at 0) moves nothing.
+        const sicxe::LinkResult linked = sicxe::link(std::move(inputs), {relocateInLinker, loadAddress});
         const sicxe::LoadResult loaded = linked.ok()
-            ? sicxe::relocateAndLoad(linked, loadAddress, m_info.memory.address_space_size)
+            ? sicxe::relocateAndLoad(linked, relocateInLinker ? 0 : loadAddress, m_info.memory.address_space_size)
             : sicxe::LoadResult{};
         m_instructionExecutor.execute(std::make_unique<architecture::events::ProgramLinked>(
-            sicxe::linkReportJson(linked, loaded, objectTexts, loadAddress)));
+            sicxe::linkReportJson(linked, loaded, objectTexts, loadAddress, relocateInLinker)));
 
         std::string problems;
         for (const auto* diagnostics : {&linked.diagnostics, &loaded.diagnostics}) {
@@ -495,8 +500,24 @@ std::vector<ExecutionEvent> SICXE::load_files(const std::vector<SourceFile>& fil
                                {"section", row.section},
                                {"file", row.file}});
         }
+        // The literal table, in the same loaded addresses as the relative symbols.
+        nlohmann::json literals = nlohmann::json::array();
+        for (const sicxe::LinkedLiteral& literal : linked.literals) {
+            std::string value;
+            char digits[4];
+            for (const std::uint8_t byte : literal.bytes) {
+                std::snprintf(digits, sizeof digits, "%02X", byte);
+                value += digits;
+            }
+            literals.push_back({{"name", sicxe::validUtf8(literal.text)},
+                                {"value", value},
+                                {"length", literal.bytes.size()},
+                                {"address", static_cast<std::int64_t>(literal.address) + shift},
+                                {"section", sicxe::validUtf8(literal.section)},
+                                {"file", sicxe::validUtf8(literal.file)}});
+        }
         m_instructionExecutor.execute(std::make_unique<architecture::events::ProgramAssembled>(
-            nlohmann::json{{"symbols", symbols}}));
+            nlohmann::json{{"symbols", symbols}, {"literals", literals}}));
     }
     m_halted = false;
     resolve_breakpoints();
@@ -544,6 +565,51 @@ void SICXE::provide_input(const std::vector<std::uint8_t>& bytes) {
     m_devices.input.insert(m_devices.input.end(), bytes.begin(), bytes.end());
 }
 
+namespace {
+
+std::string device_name(std::uint8_t device) {
+    static const char* HEX = "0123456789ABCDEF";
+    return std::string{HEX[device >> 4], HEX[device & 0xF]};
+}
+
+void require_not_reserved(std::uint8_t device) {
+    if (device == INPUT_DEVICE || device == OUTPUT_DEVICE)
+        throw std::runtime_error("device F1 and 05 are reserved for the terminal");
+}
+
+} // namespace
+
+void SICXE::attach_device(std::uint8_t device, const std::string& kind) {
+    require_not_reserved(device);
+    if (kind != "latch" && kind != "clock")
+        throw std::runtime_error("device " + device_name(device) + " cannot be attached as " + kind);
+    if (m_devices.attached.count(device) != 0)
+        throw std::runtime_error("device " + device_name(device) + " is already attached");
+    m_devices.attached[device] = {kind == "latch" ? AttachedDevice::Kind::Latch : AttachedDevice::Kind::Clock, 0};
+}
+
+void SICXE::detach_device(std::uint8_t device) {
+    require_not_reserved(device);
+    if (m_devices.attached.erase(device) == 0)
+        throw std::runtime_error("device " + device_name(device) + " is not attached");
+}
+
+void SICXE::set_device(std::uint8_t device, std::uint8_t value) {
+    require_not_reserved(device);
+    const auto found = m_devices.attached.find(device);
+    if (found == m_devices.attached.end())
+        throw std::runtime_error("device " + device_name(device) + " is not attached");
+    if (found->second.kind == AttachedDevice::Kind::Clock)
+        throw std::runtime_error("device " + device_name(device) + " is a clock and has no value to set");
+    found->second.value = value;
+}
+
+std::vector<IArchitecture::AttachedDeviceInfo> SICXE::attached_devices() const {
+    std::vector<AttachedDeviceInfo> devices;
+    for (const auto& [number, attached] : m_devices.attached)
+        devices.push_back({number, attached.kind == AttachedDevice::Kind::Latch ? "latch" : "clock", attached.value});
+    return devices;
+}
 void SICXE::instruction_undone() {
     if (m_devices.executed > 0)
         --m_devices.executed;

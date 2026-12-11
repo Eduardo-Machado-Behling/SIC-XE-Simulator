@@ -64,7 +64,8 @@ vi.mock("@/components/Console", () => ({
 
 vi.mock("@/components/CommandPalette", () => ({
     CommandPalette: (props: CommandPaletteProps) => {
-        palette.actions = props.actions;
+        // The page also renders the tool finders, which have no actions of their own.
+        if (props.actions.length > 0) palette.actions = props.actions;
         return null;
     },
 }));

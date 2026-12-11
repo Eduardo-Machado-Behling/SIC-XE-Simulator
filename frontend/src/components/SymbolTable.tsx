@@ -3,7 +3,8 @@
 import { Fragment } from "react";
 
 import { useT } from "@/lib/i18n";
-import type { AssemblySymbol } from "@/lib/simulator/ExecutionEvent";
+import { LiteralTable } from "@/components/LiteralTable";
+import type { AssemblyLiteral, AssemblySymbol } from "@/lib/simulator/ExecutionEvent";
 
 // ============================================================
 // Types
@@ -13,6 +14,8 @@ export type SymbolTableProps = {
     // null when no symbol table is available: before the first run, or after
     // a run whose events carried none.
     symbols: AssemblySymbol[] | null;
+    // The literal table (LITTAB), shown under the symbols when there are literals.
+    literals?: AssemblyLiteral[] | null;
 };
 
 // ============================================================
@@ -28,7 +31,7 @@ function hexValue(value: number): string {
     return word.toString(16).toUpperCase().padStart(6, "0");
 }
 
-export function SymbolTable({ symbols }: SymbolTableProps) {
+export function SymbolTable({ symbols, literals = null }: SymbolTableProps) {
     const t = useT();
     return (
         <section className="flex h-full min-h-0 w-full flex-col bg-zinc-900">
@@ -90,6 +93,8 @@ export function SymbolTable({ symbols }: SymbolTableProps) {
                     </table>
                 </div>
             )}
+
+            {literals && literals.length > 0 && <LiteralTable literals={literals} />}
         </section>
     );
 }

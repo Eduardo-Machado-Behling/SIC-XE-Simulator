@@ -60,6 +60,17 @@ public:
     // Queues bytes for the input device; RD reads them in order.
     virtual void provide_input(const std::vector<std::uint8_t>& bytes) = 0;
 
+    // Devices a client attaches by number (`device attach <dd> latch|clock`). Throws
+    // std::runtime_error with the message the client sees.
+    struct AttachedDeviceInfo {
+        std::uint8_t device;
+        std::string kind;  // "latch" or "clock"
+        std::uint8_t value;
+    };
+    virtual void attach_device(std::uint8_t device, const std::string& kind) = 0;
+    virtual void detach_device(std::uint8_t device) = 0;
+    virtual void set_device(std::uint8_t device, std::uint8_t value) = 0;
+    virtual std::vector<AttachedDeviceInfo> attached_devices() const = 0;
     // A device signals the CPU: the I/O interrupt of its channel (the high hex digit of its number)
     // becomes pending, and is taken at the next instruction boundary if class IV is unmasked.
     // Returns the pending set after the signal (the architecture's own bit layout).
@@ -73,9 +84,12 @@ public:
 	virtual std::vector<ExecutionEvent> load_file(std::string& string) = 0;
 
     // Assembles, links and loads `files` (the ENTRY file first, then the order given) at
-    // `loadAddress`. Throws std::runtime_error with the diagnostics, memory untouched.
+    // `loadAddress`. With `relocateInLinker` the linker relocates and the loader is absolute;
+    // otherwise the loader relocates. Throws std::runtime_error with the diagnostics, memory
+    // untouched.
     virtual std::vector<ExecutionEvent> load_files(const std::vector<SourceFile>& files,
-                                                   std::uint32_t loadAddress) = 0;
+                                                   std::uint32_t loadAddress,
+                                                   bool relocateInLinker) = 0;
 
 protected:
     MemoryAccessor m_memoryAccessor;
