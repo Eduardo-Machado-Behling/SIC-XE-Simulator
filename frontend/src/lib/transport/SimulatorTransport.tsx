@@ -1,6 +1,7 @@
 import { Project } from "@/lib/simulator/Project"
 import { ExecutionEvent } from "@/lib/simulator/ExecutionEvent";
 import { ArchitectureInfo } from "@/lib/simulator/ArchitectureInfo";
+import type { BreakpointSpec } from "@/lib/simulator/breakpoints";
 
 export interface LoadProjectResponse {
     project: Project
@@ -17,6 +18,8 @@ export interface SimulatorTransport {
     input(text: string): Promise<ExecutionEvent[]>;
     /** Undoes the last executed instruction; the answer holds a StepBack event. */
     stepBack(): Promise<ExecutionEvent[]>;
+    /** Replaces the breakpoints; the answer is the resolved addresses, ascending. */
+    setBreakpoints(specs: BreakpointSpec[]): Promise<number[]>;
     reset(): Promise<ExecutionEvent[]>;
     clear(): Promise<ExecutionEvent[]>;
 

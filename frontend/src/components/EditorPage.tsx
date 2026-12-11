@@ -3,7 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Group, Panel, Separator } from "react-resizable-panels";
-import { Eraser, FastForward, PanelRightClose, PanelRightOpen, Pause, Play, RotateCcw, StepBack, StepForward } from "lucide-react";
+import { Eraser, FastForward, PanelRightClose, PanelRightOpen, Pause, Play, RotateCcw, StepBack, StepForward, Trash2 } from "lucide-react";
+import {
+    breakpointSpecs,
+    readBreakpoints,
+    toggleBreakpoint,
+    writeBreakpoints,
+    type Breakpoint,
+} from "@/lib/simulator/breakpoints";
 import { nextStepBackDepth } from "@/lib/simulator/stepBack";
 
 import { FileExplorer, type FileNode } from "@/components/FileExplorer";
@@ -206,6 +213,11 @@ export default function EditorPage({ projectId }: PageProps) {
     const [linkSet, setLinkSet] = useState<string[]>([]);
     // What the last Run produced, per file: macro outputs and the link report (.obj, .out).
     const [macroReports, setMacroReports] = useState<Record<string, MacroReport>>({});
+    // Breakpoints by file and editor line; whether a Run has loaded a program they can resolve against.
+    const [breakpoints, setBreakpoints] = useState<Breakpoint[]>([]);
+    const programLoadedRef = useRef(false);
+    // What the last batch that hit a breakpoint reported, for the line the run loop prints.
+    const breakpointStopRef = useRef<string | null>(null);
     const [linkReport, setLinkReport] = useState<LinkReport | null>(null);
     const [generatedTab, setGeneratedTab] = useState<GeneratedTabId>("macro");
     // The source line of the Linker trace step last clicked, lit in its file.
@@ -427,6 +439,8 @@ export default function EditorPage({ projectId }: PageProps) {
                 }
 
                 setProject(projectToLoad);
+                setBreakpoints(readBreakpoints(projectToLoad.id));
+                programLoadedRef.current = false;
                 const link = readLinkSettings(projectToLoad.id);
                 setLinkSet(link.linkSet);
                 setLoadAddressText(link.loadAddress.toString(16).toUpperCase());
@@ -534,6 +548,12 @@ export default function EditorPage({ projectId }: PageProps) {
     // The right pane: the open file's MASMAPRG.ASM, its .obj, and the linked .out (from every file).
     const paneTabs = generatedTabs(activeFile, macroReports, linkReport);
     const paneShown = paneTabs.length > 0 && showMacroOutput;
+    // Breakpoints are set on editable source files only, never on the generated outputs.
+    const activeBreakpointLines = useMemo(
+        () => breakpoints.filter((bp) => bp.file === activeFile).map((bp) => bp.line),
+        [activeFile, breakpoints],
+    );
+    const canToggleBreakpoint = activeLanguage === "sicxe" && !isGeneratedFile(activeFile);
 
     // A click on an expansion row reveals it in both panes, opening the split
     // view first when it is hidden. The request stays pending until the editors
@@ -807,6 +827,29 @@ export default function EditorPage({ projectId }: PageProps) {
         await runLoopRef.current?.pause();
     }, []);
 
+    // Tells the backend where the breakpoints are, once a program is loaded (it resolves them to
+    // addresses itself, and again after every load).
+    const sendBreakpoints = useCallback(async (list: Breakpoint[], reports: Record<string, MacroReport>) => {
+        if (!programLoadedRef.current) return;
+        try {
+            await simulator.setBreakpoints(breakpointSpecs(list, reports));
+        } catch (error) {
+            reportCommandError(error);
+        }
+    }, [reportCommandError, simulator]);
+
+    const changeBreakpoints = useCallback((next: Breakpoint[]) => {
+        setBreakpoints(next);
+        writeBreakpoints(project?.id ?? projectId, next);
+        void sendBreakpoints(next, macroReports);
+    }, [macroReports, project, projectId, sendBreakpoints]);
+
+    const toggleBreakpointAt = useCallback((line: number) => {
+        changeBreakpoints(toggleBreakpoint(breakpoints, { file: activeFile, line }));
+    }, [activeFile, breakpoints, changeBreakpoints]);
+
+    const clearBreakpoints = useCallback(() => changeBreakpoints([]), [changeBreakpoints]);
+
     const run = useCallback(async () => {
         await stopRun();
         const linked = filesToLink(files, linkSet, activeFile, executionSourceFile, project?.architecture);
@@ -862,7 +905,12 @@ export default function EditorPage({ projectId }: PageProps) {
             applyExecutionEvents(steps);
             consoleHandleRef.current?.writeEvents(steps);
             consoleHandleRef.current?.log(t("term.loaded", { file: startFile }), "success");
+
+            // The backend resolves the breakpoints against what this Run loaded.
+            programLoadedRef.current = true;
+            await sendBreakpoints(breakpoints, macroReportsBySource(steps, startFile));
         } catch (error) {
+            programLoadedRef.current = false;
             // The previous program's symbols no longer describe what is loaded.
             setSymbols(null);
             // A failure after the macro processor ran still carries its report;
@@ -878,7 +926,7 @@ export default function EditorPage({ projectId }: PageProps) {
             reportCommandError(error);
             console.error("Run failed:", error);
         }
-    }, [activeFile, applyExecutionEvents, executionSourceFile, files, folders, languageClient, linkSet, loadAddress, project, projectId, reportCommandError, simulator, stopRun, t]);
+    }, [activeFile, applyExecutionEvents, breakpoints, executionSourceFile, files, folders, languageClient, linkSet, loadAddress, project, projectId, reportCommandError, sendBreakpoints, simulator, stopRun, t]);
 
     // After a step or a reset, open the file the next instruction is in (a linked program
     // spans files). MASMAPRG.ASM of the Run's own file stays open when execution is there.
@@ -945,6 +993,22 @@ export default function EditorPage({ projectId }: PageProps) {
                 followExecution(events);
                 const output = events.filter((event) => event.type === "DeviceWrite");
                 if (output.length > 0) consoleHandleRef.current?.writeEvents(output);
+
+                // Where it stopped: the last fetch is the preview of the instruction not yet run,
+                // mapped to the source line like the editor highlight.
+                const hit = events.find((event) => event.type === "BreakpointHit");
+                if (hit?.type === "BreakpointHit") {
+                    const fetched = events.findLast((event) => event.type === "InstructionFetched");
+                    const loaded = fetched?.type === "InstructionFetched" ? fetched.source_file : undefined;
+                    const file = loaded ? renamedSinceRun.current.get(loaded) ?? loaded : executionSourceFile;
+                    const report = file ? macroReports[file] : undefined;
+                    let line = fetched?.type === "InstructionFetched" ? fetched.source_line : undefined;
+                    if (line !== undefined && report?.hasMacros) line = sourceLineForOutput(report, line) ?? line;
+                    breakpointStopRef.current = t("term.breakpointHit", {
+                        address: hit.address.toString(16).toUpperCase().padStart(6, "0"),
+                        where: file && line !== undefined ? `${file}:${line}` : "?",
+                    });
+                }
             },
             onStop: (reason, error) => {
                 setRunning(false);
@@ -970,13 +1034,17 @@ export default function EditorPage({ projectId }: PageProps) {
                     case "limit":
                         log?.(t("term.autoPaused", { count: String(AUTO_PAUSE_AFTER) }), "warning");
                         break;
+                    case "breakpoint":
+                        log?.(breakpointStopRef.current ?? "Breakpoint", "warning");
+                        breakpointStopRef.current = null;
+                        break;
                     case "error":
                         reportCommandError(error);
                         break;
                 }
             },
         };
-    }, [applyExecutionEvents, followExecution, reportCommandError, t]);
+    }, [applyExecutionEvents, executionSourceFile, followExecution, macroReports, reportCommandError, t]);
 
     useEffect(() => () => runLoopRef.current?.dispose(), []);
     // The line typed for the program (device F1). It is sent as typed; the simulator rejects
@@ -1042,6 +1110,7 @@ export default function EditorPage({ projectId }: PageProps) {
         setConsumedMemory([]);
         consoleHandleRef.current?.log(t("term.clearing"), "warning");
         setStepBackDepth(0);
+        programLoadedRef.current = false;
         try {
             const events = await simulator.clear();
             applyExecutionEvents(events, false);
@@ -1281,6 +1350,8 @@ export default function EditorPage({ projectId }: PageProps) {
                                             executingLine={activeDecorations.executingLine}
                                             executingAddress={executingAddress}
                                             bands={activeDecorations.bands}
+                                            breakpointLines={activeBreakpointLines}
+                                            onToggleBreakpoint={canToggleBreakpoint ? toggleBreakpointAt : undefined}
                                             secondaryLine={activeDecorations.secondaryLine ?? (linkerLine?.file === activeFile ? linkerLine.line : null)}
                                             selectedLines={activeDecorations.selectedLines}
                                             onBandClick={macroOutput ? bandReveal.showOutputBand : undefined}
@@ -1399,6 +1470,7 @@ export default function EditorPage({ projectId }: PageProps) {
                 emptyText={t("palette.empty")}
                 actions={[
                     { id: "run", label: t("palette.run"), shortcut: "F5", icon: Play, onSelect: run },
+                    { id: "clearBreakpoints", label: t("palette.clearBreakpoints"), icon: Trash2, onSelect: clearBreakpoints },
                     { id: "stepBack", label: t("palette.stepBack"), shortcut: "F7", icon: StepBack, onSelect: () => { if (canStepBack) stepBack(); } },
                     { id: "step", label: t("palette.step"), shortcut: "F10", icon: StepForward, onSelect: step },
                     running

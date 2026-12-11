@@ -6,6 +6,7 @@ import { AUTO_PAUSE_AFTER, MAX_BATCH, type Speed } from "@/lib/simulator/speed";
 
 const executed = (): ExecutionEvent => ({ type: "InstructionExecuted", instruction: null });
 const halted = (): ExecutionEvent => ({ type: "ProgramHalted" });
+const breakpoint = (): ExecutionEvent => ({ type: "BreakpointHit", address: 6 });
 const wantsInput = (): ExecutionEvent => ({ type: "InputRequested", device: 0xf1 });
 const run = (count: number, ...tail: ExecutionEvent[]): ExecutionEvent[] => [
     ...Array.from({ length: count }, executed),
@@ -70,6 +71,11 @@ function harness(options: { speed?: Speed; autoStep?: (count: number) => Executi
 }
 
 describe("stopReasonOf", () => {
+    it("reads a breakpoint, after HALT and input", () => {
+        expect(stopReasonOf(run(2, breakpoint()))).toBe("breakpoint");
+        expect(stopReasonOf(run(2, wantsInput(), breakpoint()))).toBe("input");
+    });
+
     it("reads HALT and an input request", () => {
         expect(stopReasonOf(run(2))).toBeNull();
         expect(stopReasonOf(run(2, halted()))).toBe("halted");
@@ -229,6 +235,17 @@ describe("createRunLoop", () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(onStop).toHaveBeenCalledWith("error", failure);
         expect(loop.running).toBe(false);
+    });
+
+    it("stops at a breakpoint", async () => {
+        const h = harness({ speed: 10000 });
+        h.begin();
+        h.frame();
+        h.pending[0].resolve(run(3, breakpoint()));
+        await h.settle();
+        expect(h.applied).toHaveLength(1);
+        expect(h.stops).toEqual([{ reason: "breakpoint", error: undefined }]);
+        expect(h.loop.running).toBe(false);
     });
 
     it("stops when the program waits for input", async () => {

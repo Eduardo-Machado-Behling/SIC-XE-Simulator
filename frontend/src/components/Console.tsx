@@ -46,6 +46,8 @@ export function eventLines(event: ExecutionEvent): { text: string; level: "info"
             return [{ text: "HALT", level: "success" }];
         case "StepBack":
             return [{ text: "Stepped back one instruction", level: "warning" }];
+        case "BreakpointHit":
+            return [{ text: `Breakpoint at 0x${hex(event.address, 6)}`, level: "warning" }];
         case "InputRequested":
             return [{ text: `Waiting for input on device ${hex(event.device, 2)}`, level: "warning" }];
         // Output is written raw by writeEvents, not as a trace line.

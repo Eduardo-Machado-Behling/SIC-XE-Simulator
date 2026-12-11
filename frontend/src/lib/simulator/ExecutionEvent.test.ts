@@ -127,3 +127,15 @@ describe("StepBack events", () => {
         expect(() => normalizeExecutionEvent({ type: "StepBack", writes: [{ type: "Nope" }] })).toThrow(TypeError);
     });
 });
+
+describe("BreakpointHit events", () => {
+    it("are accepted with their address", () => {
+        expect(normalizeExecutionEvent({ type: "BreakpointHit", address: 6 })).toEqual({ type: "BreakpointHit", address: 6 });
+    });
+
+    it("are rejected without a valid address", () => {
+        expect(() => normalizeExecutionEvent({ type: "BreakpointHit" })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "BreakpointHit", address: -1 })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "BreakpointHit", address: "6" })).toThrow(TypeError);
+    });
+});

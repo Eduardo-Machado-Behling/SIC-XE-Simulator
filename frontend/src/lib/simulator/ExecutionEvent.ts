@@ -14,7 +14,8 @@ export type ExecutionEvent =
     | ProgramHaltedEvent
     | InputRequestedEvent
     | DeviceWriteEvent
-    | StepBackEvent;
+    | StepBackEvent
+    | BreakpointHitEvent;
 
 export type InstructionFormat =
     | "format1"
@@ -115,6 +116,12 @@ export interface DeviceWriteEvent {
 export interface StepBackEvent {
     type: "StepBack";
     writes: ExecutionEvent[];
+}
+
+/** A batch stopped because the PC reached a breakpoint; the instruction at `address` has not run. */
+export interface BreakpointHitEvent {
+    type: "BreakpointHit";
+    address: number;
 }
 
 export interface InstructionExecutedEvent {
@@ -564,6 +571,12 @@ export function normalizeExecutionEvent(raw: unknown): ExecutionEvent {
                 throw new TypeError("StepBack event writes must be register or memory writes");
             }
             return { type: "StepBack", writes };
+        }
+        case "BreakpointHit": {
+            if (typeof event.address !== "number" || !Number.isInteger(event.address) || event.address < 0) {
+                throw new TypeError("Invalid address in BreakpointHit event");
+            }
+            return { type: "BreakpointHit", address: event.address };
         }
         case "ProgramHalted":
             return { type: "ProgramHalted" };

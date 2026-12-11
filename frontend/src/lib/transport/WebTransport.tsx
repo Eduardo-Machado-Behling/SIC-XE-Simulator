@@ -1,4 +1,5 @@
 import { loadCommand } from "@/lib/transport/loadCommand";
+import type { BreakpointSpec } from "@/lib/simulator/breakpoints";
 import {
     LoadProjectResponse,
     SimulatorCommandError,
@@ -270,6 +271,15 @@ export class WebTransport implements SimulatorTransport {
 
     async stepBack(): Promise<ExecutionEvent[]> {
         return normalizeExecutionEvents(await this.send<unknown>("back"));
+    }
+
+    async setBreakpoints(specs: BreakpointSpec[]): Promise<number[]> {
+        const result = await this.send<{ addresses?: unknown }>(`breakpoints ${JSON.stringify(specs)}`);
+        const addresses = result?.addresses;
+        if (!Array.isArray(addresses) || !addresses.every((address) => Number.isInteger(address))) {
+            throw new TypeError("Invalid breakpoint addresses from the simulator");
+        }
+        return addresses as number[];
     }
 
     async reset(): Promise<ExecutionEvent[]> {

@@ -96,3 +96,11 @@ describe("Console step back", () => {
         ]);
     });
 });
+
+describe("Console breakpoints", () => {
+    it("reports where a step landed on a breakpoint", () => {
+        expect(eventLines({ type: "BreakpointHit", address: 6 })).toEqual([
+            { text: "Breakpoint at 0x000006", level: "warning" },
+        ]);
+    });
+});

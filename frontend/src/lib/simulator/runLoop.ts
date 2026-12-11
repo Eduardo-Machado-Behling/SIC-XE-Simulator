@@ -1,13 +1,17 @@
 import type { ExecutionEvent } from "@/lib/simulator/ExecutionEvent";
 import { AUTO_PAUSE_AFTER, stepsDue, type Speed } from "@/lib/simulator/speed";
 
-/** Why a run stopped. "input" is a program waiting for a line on device F1. */
-export type StopReason = "paused" | "halted" | "input" | "error" | "limit";
+/**
+ * Why a run stopped. "input" is a program waiting for a line on device F1; "breakpoint" is the
+ * PC reaching a breakpoint.
+ */
+export type StopReason = "paused" | "halted" | "input" | "breakpoint" | "error" | "limit";
 
-/** What the events of one response say about the run: HALT, a wait for input, or nothing. */
-export function stopReasonOf(events: ExecutionEvent[]): "halted" | "input" | null {
+/** What the events of one response say about the run: HALT, a wait for input, a breakpoint, or nothing. */
+export function stopReasonOf(events: ExecutionEvent[]): "halted" | "input" | "breakpoint" | null {
     if (events.some((event) => event.type === "ProgramHalted")) return "halted";
     if (events.some((event) => event.type === "InputRequested")) return "input";
+    if (events.some((event) => event.type === "BreakpointHit")) return "breakpoint";
     return null;
 }
 

@@ -2,6 +2,7 @@ import { LoadProjectResponse, SimulatorTransport } from "@/lib/transport/Simulat
 import { WebTransport } from "@/lib/transport/WebTransport";
 import { ExecutionEvent } from "@/lib/simulator/ExecutionEvent";
 import { expandStepBack } from "@/lib/simulator/stepBack";
+import type { BreakpointSpec } from "@/lib/simulator/breakpoints";
 import { RegisterState } from "@/components/RegisterTable";
 import { Dispatch, SetStateAction } from "react";
 import { simulatorBaseUrl } from "@/lib/transport/urls";
@@ -26,6 +27,9 @@ export class Simulator {
     }
     public async stepBack(): Promise<ExecutionEvent[]> {
         return expandStepBack(await this.transport!.stepBack());
+    }
+    public async setBreakpoints(specs: BreakpointSpec[]): Promise<number[]> {
+        return this.transport!.setBreakpoints(specs);
     }
     public async reset(): Promise<ExecutionEvent[]> {
         return this.transport!.reset();

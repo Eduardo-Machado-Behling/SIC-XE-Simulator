@@ -105,6 +105,12 @@ export function sourceLineForOutput(report: MacroReport, outputLine: number): nu
     return report.lineMap[outputLine - 1]?.source ?? null;
 }
 
+// The MASMAPRG.ASM lines (1-based, ascending) that came from a source line: its own copy, or
+// everything a macro call on it expanded into.
+export function outputLinesForSource(report: MacroReport, sourceLine: number): number[] {
+    return report.lineMap.flatMap((origin, index) => (origin.source === sourceLine ? [index + 1] : []));
+}
+
 // Index of the band covering `line`, or -1.
 export function bandAt(bands: EditorBand[], line: number): number {
     return bands.findIndex((band) => line >= band.from && line <= band.to);
