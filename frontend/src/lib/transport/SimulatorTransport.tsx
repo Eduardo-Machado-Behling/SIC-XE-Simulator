@@ -15,6 +15,8 @@ export interface SimulatorTransport {
     step(count?: number): Promise<ExecutionEvent[]>;
     /** Gives the program one line for device F1 (an empty line is allowed). */
     input(text: string): Promise<ExecutionEvent[]>;
+    /** Undoes the last executed instruction; the answer holds a StepBack event. */
+    stepBack(): Promise<ExecutionEvent[]>;
     reset(): Promise<ExecutionEvent[]>;
     clear(): Promise<ExecutionEvent[]>;
 

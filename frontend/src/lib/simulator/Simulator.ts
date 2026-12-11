@@ -1,6 +1,7 @@
 import { LoadProjectResponse, SimulatorTransport } from "@/lib/transport/SimulatorTransport";
 import { WebTransport } from "@/lib/transport/WebTransport";
 import { ExecutionEvent } from "@/lib/simulator/ExecutionEvent";
+import { expandStepBack } from "@/lib/simulator/stepBack";
 import { RegisterState } from "@/components/RegisterTable";
 import { Dispatch, SetStateAction } from "react";
 import { simulatorBaseUrl } from "@/lib/transport/urls";
@@ -22,6 +23,9 @@ export class Simulator {
     }
     public async input(text: string): Promise<ExecutionEvent[]> {
         return this.transport!.input(text);
+    }
+    public async stepBack(): Promise<ExecutionEvent[]> {
+        return expandStepBack(await this.transport!.stepBack());
     }
     public async reset(): Promise<ExecutionEvent[]> {
         return this.transport!.reset();

@@ -3,7 +3,7 @@
 // Starts the real `api` binary on a free local port and checks every
 // operation of api_spec/openapi.yaml: behaviour, status codes, and that each
 // response conforms to the documented schema. The final test fails if any
-// documented (method, path, status)  Eother than 500  Ewas never exercised.
+// documented (method, path, status) — other than 500 — was never exercised.
 //
 // Run from the repository root:  npm --prefix backend/tests/api test
 

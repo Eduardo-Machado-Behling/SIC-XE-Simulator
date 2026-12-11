@@ -13,7 +13,8 @@ export type ExecutionEvent =
     | ProgramLinkedEvent
     | ProgramHaltedEvent
     | InputRequestedEvent
-    | DeviceWriteEvent;
+    | DeviceWriteEvent
+    | StepBackEvent;
 
 export type InstructionFormat =
     | "format1"
@@ -108,6 +109,12 @@ export interface DeviceWriteEvent {
     type: "DeviceWrite";
     device: number;
     byte: number;
+}
+
+/** The last instruction was undone: writes are the restored register and memory values. */
+export interface StepBackEvent {
+    type: "StepBack";
+    writes: ExecutionEvent[];
 }
 
 export interface InstructionExecutedEvent {
@@ -550,6 +557,14 @@ export function normalizeExecutionEvent(raw: unknown): ExecutionEvent {
             return { type: "MacrosExpanded", details: normalizeMacroReport(event.details) };
         case "ProgramLinked":
             return { type: "ProgramLinked", details: normalizeLinkReport(event.details) };
+        case "StepBack": {
+            if (!Array.isArray(event.writes)) throw new TypeError("Invalid writes in StepBack event");
+            const writes = event.writes.map(normalizeExecutionEvent);
+            if (writes.some((write) => write.type !== "RegisterWrite" && write.type !== "MemoryWrite")) {
+                throw new TypeError("StepBack event writes must be register or memory writes");
+            }
+            return { type: "StepBack", writes };
+        }
         case "ProgramHalted":
             return { type: "ProgramHalted" };
         case "InputRequested":

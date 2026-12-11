@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ChevronLeft, Eraser, FastForward, Pause, Play, RotateCcw, Search, StepForward } from "lucide-react";
+import { ChevronLeft, Eraser, FastForward, Pause, Play, RotateCcw, Search, StepBack, StepForward } from "lucide-react";
 
 import { LanguageSwitch, useT } from "@/lib/i18n";
 
@@ -19,6 +19,9 @@ export type TopBarProps = {
     onLoadAddressChange?: (text: string) => void;
     onRun: () => void;
     onStep: () => void;
+    /** Undo the last instruction; `canStepBack` is false at the start of the program and while running. */
+    onStepBack?: () => void;
+    canStepBack?: boolean;
     /** A continuous run is going: Step is off and the Continue button reads Pause. */
     running?: boolean;
     onContinue?: () => void;
@@ -30,13 +33,15 @@ export type TopBarProps = {
 
 const GHOST = "flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-zinc-800 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-400";
 
+const DISABLED = "disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-transparent disabled:hover:text-zinc-500";
+
 // ============================================================
 // TopBar
 // ============================================================
 
 export function TopBar({
     title, runLabel, loadAddress = "0", loadAddressInvalid = false, onLoadAddressChange,
-    onRun, onStep, running = false, onContinue, onPause, onReset, onClear, onOpenCommandPalette,
+    onRun, onStep, onStepBack, canStepBack = false, running = false, onContinue, onPause, onReset, onClear, onOpenCommandPalette,
 }: TopBarProps) {
     const t = useT();
     return (
@@ -84,7 +89,12 @@ export function TopBar({
                 <span role="alert" className="text-xs text-red-300">{t("top.loadAddressInvalid")}</span>
             )}
 
-            <button type="button" onClick={onStep} disabled={running} title={t("top.stepHint")} aria-keyshortcuts="F10" className={`${GHOST} disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-transparent disabled:hover:text-zinc-500`}>
+            <button type="button" onClick={onStepBack} disabled={!canStepBack} title={t("top.stepBackHint")} aria-keyshortcuts="F7" className={`${GHOST} ${DISABLED}`}>
+                <StepBack size={14} aria-hidden="true" />
+                {t("top.stepBack")}
+            </button>
+
+            <button type="button" onClick={onStep} disabled={running} title={t("top.stepHint")} aria-keyshortcuts="F10" className={`${GHOST} ${DISABLED}`}>
                 <StepForward size={14} aria-hidden="true" />
                 {t("top.step")}
             </button>

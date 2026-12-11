@@ -106,3 +106,24 @@ describe("ProgramHalted, InputRequested and DeviceWrite events", () => {
         expect(() => normalizeExecutionEvent({ type: "InputRequested", device: "F1" })).toThrow(TypeError);
     });
 });
+
+describe("StepBack events", () => {
+    it("are accepted with their writes normalized", () => {
+        const event = normalizeExecutionEvent({
+            type: "StepBack",
+            writes: [{ type: "RegisterWrite", name: "A", value: [0, 0, 0], old_value: [0, 0, 5] }],
+        });
+
+        expect(event).toEqual({
+            type: "StepBack",
+            writes: [{
+                type: "RegisterWrite", name: "A", bytes: [0, 0, 0], value: 0, old_bytes: [0, 0, 5], old_value: 5,
+            }],
+        });
+    });
+
+    it("are rejected without a writes array or with an unknown write", () => {
+        expect(() => normalizeExecutionEvent({ type: "StepBack" })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "StepBack", writes: [{ type: "Nope" }] })).toThrow(TypeError);
+    });
+});

@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Group, Panel, Separator } from "react-resizable-panels";
-import { Eraser, FastForward, PanelRightClose, PanelRightOpen, Pause, Play, RotateCcw, StepForward } from "lucide-react";
+import { Eraser, FastForward, PanelRightClose, PanelRightOpen, Pause, Play, RotateCcw, StepBack, StepForward } from "lucide-react";
+import { nextStepBackDepth } from "@/lib/simulator/stepBack";
 
 import { FileExplorer, type FileNode } from "@/components/FileExplorer";
 import { CodeEditor } from "@/components/CodeEditor";
@@ -239,12 +240,14 @@ export default function EditorPage({ projectId }: PageProps) {
 
     // Instructions per second of a continuous run; the run loop reads it every frame.
     const [speed, setSpeed] = useState<Speed>(DEFAULT_SPEED);
-    const speedRef = useRef<Speed>(DEFAULT_SPEED);
+    // Instructions executed since the last load, reset or clear: how far Step Back can go.
+    const [stepBackDepth, setStepBackDepth] = useState(0);    const speedRef = useRef<Speed>(DEFAULT_SPEED);
     useEffect(() => {
         speedRef.current = speed;
     }, [speed]);
     // A continuous run (Continue until HALT, Pause, an error or a wait for input).
     const [running, setRunning] = useState(false);
+    const canStepBack = stepBackDepth > 0 && !running;
     const runLoopRef = useRef<RunLoop | null>(null);
     // The program is waiting for a line on device F1 (an RD with nothing queued).
     const [waitingInput, setWaitingInput] = useState(false);
@@ -282,6 +285,7 @@ export default function EditorPage({ projectId }: PageProps) {
     // skips the one-instruction animation.
     const applyExecutionEvents = useCallback((events: ExecutionEvent[], animateInstruction = true, running = false) => {
         simulator.resolve(events, setMemory, setRegisters);
+        setStepBackDepth((depth) => nextStepBackDepth(depth, events));
         if (events.some((event) => event.type === "ProgramAssembled" || event.type === "ProgramCleared")) {
             setSymbols(symbolsFromEvents(events));
         }
@@ -999,11 +1003,28 @@ export default function EditorPage({ projectId }: PageProps) {
         }
     }, [applyExecutionEvents, continueRun, reportCommandError, simulator]);
 
+    // Undoes the last executed instruction; the backend refuses when there is none.
+    const stepBack = useCallback(async () => {
+        if (runLoopRef.current?.running) return;
+        consoleHandleRef.current?.log(t("term.steppingBack"), "info");
+        try {
+            const events = await simulator.stepBack();
+            // The undone instruction may have been the one waiting for input.
+            setWaitingInput(false);
+            applyExecutionEvents(events);
+            followExecution(events);
+            consoleHandleRef.current?.writeEvents(events);
+        } catch (error) {
+            reportCommandError(error);
+        }
+    }, [applyExecutionEvents, followExecution, reportCommandError, simulator, t]);
+
     const reset = useCallback(async () => {
         await stopRun();
         if (instructionTimerRef.current) clearTimeout(instructionTimerRef.current);
         setConsumedMemory([]);
         consoleHandleRef.current?.log(t("term.resetting"), "warning");
+        setStepBackDepth(0);
         try {
             const steps = await simulator.reset();
             applyExecutionEvents(steps, false);
@@ -1020,6 +1041,7 @@ export default function EditorPage({ projectId }: PageProps) {
         if (instructionTimerRef.current) clearTimeout(instructionTimerRef.current);
         setConsumedMemory([]);
         consoleHandleRef.current?.log(t("term.clearing"), "warning");
+        setStepBackDepth(0);
         try {
             const events = await simulator.clear();
             applyExecutionEvents(events, false);
@@ -1047,6 +1069,7 @@ export default function EditorPage({ projectId }: PageProps) {
                         [
                             ["run", t("term.helpRun")],
                             ["step", t("term.helpStep")],
+                            ["back", t("term.helpBack")],
                             ["continue", t("term.helpContinue")],
                             ["pause", t("term.helpPause")],
                             ["reset", t("term.helpReset")],
@@ -1070,6 +1093,11 @@ export default function EditorPage({ projectId }: PageProps) {
                     else step();
                     break;
 
+                case "back":
+                    if (running) handle.log(t("term.running"), "warning");
+                    else stepBack();
+                    break;
+
                 case "continue":
                     continueRun();
                     break;
@@ -1091,7 +1119,7 @@ export default function EditorPage({ projectId }: PageProps) {
                     break;
             }
         },
-        [run, step, reset, clearMachine, continueRun, pauseRun, running, t],
+        [run, step, stepBack, reset, clearMachine, continueRun, pauseRun, running, t],
     );
 
     // --------------------------------------------------------
@@ -1103,9 +1131,10 @@ export default function EditorPage({ projectId }: PageProps) {
             const key = event.key.toLowerCase();
             const commandKey = event.ctrlKey || event.metaKey;
 
-            if (event.key === "F5" || event.key === "F8" || event.key === "F10") {
+            if (event.key === "F5" || event.key === "F7" || event.key === "F8" || event.key === "F10") {
                 event.preventDefault();
                 if (event.key === "F5") run();
+                else if (event.key === "F7") { if (canStepBack) stepBack(); }
                 else if (event.key === "F8") toggleRun();
                 else step();
                 return;
@@ -1151,7 +1180,7 @@ export default function EditorPage({ projectId }: PageProps) {
 
         window.addEventListener("keydown", handler);
         return () => window.removeEventListener("keydown", handler);
-    }, [activeFile, createFile, createFolder, renamePath, run, step, toggleRun, t]);
+    }, [activeFile, canStepBack, createFile, createFolder, renamePath, run, step, stepBack, toggleRun, t]);
 
     // --------------------------------------------------------
     // Loading / error states
@@ -1207,6 +1236,8 @@ export default function EditorPage({ projectId }: PageProps) {
                 loadAddressInvalid={loadAddress === null}
                 onLoadAddressChange={setLoadAddressText}
                 onRun={run}
+                onStepBack={stepBack}
+                canStepBack={canStepBack}
                 onStep={step}
                 running={running}
                 onContinue={continueRun}
@@ -1368,6 +1399,7 @@ export default function EditorPage({ projectId }: PageProps) {
                 emptyText={t("palette.empty")}
                 actions={[
                     { id: "run", label: t("palette.run"), shortcut: "F5", icon: Play, onSelect: run },
+                    { id: "stepBack", label: t("palette.stepBack"), shortcut: "F7", icon: StepBack, onSelect: () => { if (canStepBack) stepBack(); } },
                     { id: "step", label: t("palette.step"), shortcut: "F10", icon: StepForward, onSelect: step },
                     running
                         ? { id: "pause", label: t("palette.pause"), shortcut: "F8", icon: Pause, onSelect: pauseRun }

@@ -268,6 +268,10 @@ export class WebTransport implements SimulatorTransport {
         return normalizeExecutionEvents(await this.send<unknown>(command));
     }
 
+    async stepBack(): Promise<ExecutionEvent[]> {
+        return normalizeExecutionEvents(await this.send<unknown>("back"));
+    }
+
     async reset(): Promise<ExecutionEvent[]> {
         return this.normalizeEventBatch(await this.send<unknown>("reset"));
     }

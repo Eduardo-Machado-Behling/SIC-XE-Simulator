@@ -88,3 +88,11 @@ describe("Console device events", () => {
         expect(lines[0].text).toContain("F1");
     });
 });
+
+describe("Console step back", () => {
+    it("reports one instruction undone", () => {
+        expect(eventLines({ type: "StepBack", writes: [] })).toEqual([
+            { text: "Stepped back one instruction", level: "warning" },
+        ]);
+    });
+});
