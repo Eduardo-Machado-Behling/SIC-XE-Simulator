@@ -5,6 +5,7 @@ import { FAULLTY_MAIN } from "./faullty/faulltyMain";
 import { FAULLTY_PIECES } from "./faullty/faulltyPieces";
 import { FAULLTY_RENDER } from "./faullty/faulltyRender";
 import { FAULLTY_RNG } from "./faullty/faulltyRng";
+import { DEFAULT_CONTROLLER_SOURCE, DEFAULT_TIMER_SOURCE } from "./defaultDeviceDemos";
 import { DEFAULT_INTERRUPTS_SOURCE } from "./defaultInterruptsSource";
 import { DEFAULT_MACRO_SOURCE } from "./defaultMacroSource";
 import { DEFAULT_MAIN_SOURCE } from "./defaultMainSource";
@@ -24,10 +25,15 @@ export function defaultProjectFiles(): Record<string, string> {
     };
 }
 
-// The files of the "Interrupts" project, made on a first visit next to the syntax tour: one tour of the
-// interrupt model. Each call returns a new object.
+// The files of the "Interrupts" project, made on a first visit next to the syntax tour: the tour of the
+// interrupt model, and two programs that run on their own (the Controller and the interval timer).
+// Each call returns a new object.
 export function interruptsProjectFiles(): Record<string, string> {
-    return { "interrupts.asm": DEFAULT_INTERRUPTS_SOURCE };
+    return {
+        "interrupts.asm": DEFAULT_INTERRUPTS_SOURCE,
+        "controller.asm": DEFAULT_CONTROLLER_SOURCE,
+        "timer.asm": DEFAULT_TIMER_SOURCE,
+    };
 }
 
 // The files of the "FAuLLty" project, made on a first visit: the showcase game, seven modules

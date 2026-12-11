@@ -1,3 +1,4 @@
+import { DEFAULT_CONTROLLER_SOURCE, DEFAULT_TIMER_SOURCE } from "@/lib/simulator/defaultDeviceDemos";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -65,7 +66,11 @@ describe("ProjectsPage default files", () => {
         expect(store.saved[0].map((project) => project.name)).toEqual(["SIC/XE Syntax Tour", "Interrupts", "FAuLLty"]);
         const interrupts = store.saved[0][1];
         expect(interrupts.architecture).toBe(store.saved[0][0].architecture);
-        expect(interrupts.files).toEqual({ "interrupts.asm": DEFAULT_INTERRUPTS_SOURCE });
+        expect(interrupts.files).toEqual({
+            "interrupts.asm": DEFAULT_INTERRUPTS_SOURCE,
+            "controller.asm": DEFAULT_CONTROLLER_SOURCE,
+            "timer.asm": DEFAULT_TIMER_SOURCE,
+        });
         expect(interrupts.id).not.toBe(store.saved[0][0].id);
         expect(readTools(interrupts.id).map((tool) => tool.kind)).toEqual(["controller", "clock"]);
     });
