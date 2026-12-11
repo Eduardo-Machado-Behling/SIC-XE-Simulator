@@ -10,7 +10,7 @@ import { LanguageSwitch, useT, type MessageKey } from "@/lib/i18n";
 import { Project as TypeProject } from "@/lib/simulator/Project";
 import { Simulator } from "@/lib/simulator/Simulator";
 import { readStoredProjects, saveStoredProjects, syncProjectsToSession } from "@/lib/simulator/ProjectSessionSync";
-import { defaultProjectFiles } from "@/lib/simulator/defaultProjectFiles";
+import { defaultProjectFiles, interruptsProjectFiles } from "@/lib/simulator/defaultProjectFiles";
 
 // Keys, not text: the message must follow a language switch made after the error.
 type PageError = { title: MessageKey; detail: string | null; fallback: MessageKey };
@@ -42,6 +42,12 @@ export default function ProjectsPage() {
                         name: "SIC/XE Syntax Tour",
                         architecture: preferred,
                         files: defaultProjectFiles(),
+                    }, {
+                        // The interrupt tour has its own project: its work areas are at fixed addresses.
+                        id: crypto.randomUUID(),
+                        name: "Interrupts",
+                        architecture: preferred,
+                        files: interruptsProjectFiles(),
                     }];
                     saveStoredProjects(localProjects);
                 }

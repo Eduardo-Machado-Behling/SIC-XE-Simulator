@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { DEFAULT_MACRO_SOURCE } from '../../../../../frontend/src/lib/simulator/defaultMacroSource.ts';
+import { DEFAULT_INTERRUPTS_SOURCE } from '../../../../../frontend/src/lib/simulator/defaultInterruptsSource.ts';
 import { DEFAULT_MAIN_SOURCE } from '../../../../../frontend/src/lib/simulator/defaultMainSource.ts';
 import {
   DEFAULT_LINKER_DADOS,
@@ -197,6 +198,61 @@ export default function defaultSources(ctx) {
         assert.equal(details.hasMacros, false);
         assert.equal(details.text, DEFAULT_MAIN_SOURCE);
         assert.ok(symbolTable(response.result.events).has('TABLE'), 'main.asm was assembled');
+      } finally {
+        client.close();
+      }
+    });
+  });
+
+  describe('the Interrupts project', () => {
+    // A service call, a typed line through the I/O interrupt, and the timer that ends the run.
+    it('interrupts.asm prints [SVC 3], echoes the typed line and ends with [TIMER] at HALT', async () => {
+      const { sessionId, projectId } = await sessionWithProject(ctx.api, {
+        name: 'Interrupts',
+        architecture: 'SIC-XE',
+        files: { 'interrupts.asm': DEFAULT_INTERRUPTS_SOURCE },
+      });
+      const client = await openSimulator(ctx.server.wsUrl);
+      try {
+        const project = await client.command(`load $${sessionId}/${projectId}`);
+        assert.ok(project.result, `load $ failed: ${JSON.stringify(project.error)}`);
+        const loaded = await client.command('load %interrupts.asm');
+        assert.ok(loaded.result, `load failed: ${JSON.stringify(loaded.error)}`);
+        const symbols = symbolTable(loaded.result.events);
+        assert.ok(symbols.has('COUNT') && symbols.has('SVCH') && symbols.has('IOH') && symbols.has('TIMH'));
+
+        const events = [];
+        const run = async (command) => {
+          const response = await client.command(command);
+          assert.ok(response.result, `${command}: ${JSON.stringify(response.error)}`);
+          events.push(...response.result);
+          return response.result;
+        };
+        const taken = (list) => list.filter((event) => event.type === 'InterruptTaken').map((event) => event.class);
+
+        // The service call: LPS, STI, SVC and its handler.
+        const first = await run('step 90');
+        assert.deepEqual(taken(first), [1]);
+        // The line the user types signals channel F.
+        await run('input OK');
+        const second = await run('step 60');
+        assert.deepEqual(taken(second), [4]);
+        // The timer, 300 instructions after STI, runs the last handler and stops.
+        const third = await run('step 2000');
+        assert.deepEqual(taken(third), [3]);
+        assert.equal(third.filter((event) => event.type === 'ProgramHalted').length, 1);
+
+        const text = events
+          .filter((event) => event.type === 'DeviceWrite' && event.device === 5)
+          .map((event) => String.fromCharCode(event.byte))
+          .join('');
+        assert.equal(text, '[SVC 3]\nOK\n[TIMER]\n');
+
+        // The main loop counted laps in COUNT until the timer ended the run.
+        const count = events
+          .filter((event) => event.type === 'MemoryWrite' && event.address === symbols.get('COUNT'))
+          .at(-1);
+        assert.ok(count && count.value.reduce((sum, byte) => sum * 256 + byte, 0) > 0, 'COUNT holds the laps');
       } finally {
         client.close();
       }
