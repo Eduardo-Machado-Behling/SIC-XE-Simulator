@@ -195,7 +195,8 @@ before memory is written. A failed link carries the event, with what was built, 
 | Field | Content |
 | --- | --- |
 | `loadAddress` | The load address (PROGADDR) of the command |
-| `estab[]` | `{section, symbol, address, length, file}`: the external symbol table. `symbol` is `""` on a control-section row; `address` is relative to the start of the linked program |
+| `mode` | `"linker"` (the loader relocates; `estab` addresses are relative to 0) or `"linker-relocator"` (the command had `relocate`; the linker added the load address, `estab` addresses are absolute and `out` has no M records) |
+| `estab[]` | `{section, symbol, address, length, file}`: the external symbol table. `symbol` is `""` on a control-section row; `address` is relative to the start of the linked program, or absolute in `"linker-relocator"` mode |
 | `objects[]` | `{source, text}`: each file's object program as readable `.obj` text (Beck's H, D, R, T, M and E records; annotation lines start with `.`) |
 | `out` | `{name, text, bands}`: the linked program as `.out` text. `bands[]` is `{firstLine, lastLine, label}`, one per control section, labelled `file · section` |
 | `trace[]` | `{pass, text, file, line, address, before, after, symbol}`. `pass` is `"1"` (a section placed, a symbol entered), `"2"` (one M term applied to a field, its value before and after) or `"load"` (a field the loader relocated) |
@@ -248,7 +249,9 @@ uses a `null` id.
   (hexadecimal, default 0), for example `load @1000 %main.asm %sub.asm`. The file
   with `ENTRY` is placed first, the others in the order given. Paths are
   separated by ` %`, so a path may contain spaces. `load %file-path` loads one
-  file at address 0, as before. The emitted `MemoryCleared` event resets the
+  file at address 0, as before. `load [@address] relocate %file-path ...` makes the
+  linker relocate with the address and the loader absolute (the *ligador-relocador*
+  variant); `ProgramLinked.details.mode` says which variant ran. The emitted `MemoryCleared` event resets the
   frontend memory view; `ProgramCleared` removes stale assembly symbols. For
   assembly sources, one `MacrosExpanded` per file follows, then `ProgramLinked`.
   An address past the memory is `load address out of range`; a path given twice

@@ -283,8 +283,8 @@ export class WebTransport implements SimulatorTransport {
         return this.loadFiles([file], 0);
     }
 
-    async loadFiles(files: string[], loadAddress: number): Promise<ExecutionEvent[]> {
-        const batch = await this.send<unknown>(loadCommand(files, loadAddress));
+    async loadFiles(files: string[], loadAddress: number, relocateInLinker = false): Promise<ExecutionEvent[]> {
+        const batch = await this.send<unknown>(loadCommand(files, loadAddress, relocateInLinker));
         return this.normalizeEventBatch(batch);
     }
 

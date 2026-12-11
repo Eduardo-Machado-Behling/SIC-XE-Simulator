@@ -18,8 +18,11 @@ export interface SimulatorTransport {
     architectures(): Promise<string[]>;
     loadProject(sessionId: string, projectId: string): Promise<LoadProjectResponse>;
     loadFile(file: string): Promise<ExecutionEvent[]>;
-    /** Links `files` (the ENTRY file first) and loads the program at `loadAddress`. */
-    loadFiles(files: string[], loadAddress: number): Promise<ExecutionEvent[]>;
+    /**
+     * Links `files` (the ENTRY file first) and loads the program at `loadAddress`. With
+     * `relocateInLinker` the linker relocates and the loader is absolute.
+     */
+    loadFiles(files: string[], loadAddress: number, relocateInLinker?: boolean): Promise<ExecutionEvent[]>;
 }
 
 export interface SimulatorProblem {

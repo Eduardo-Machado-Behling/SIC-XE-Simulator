@@ -213,6 +213,8 @@ export default function EditorPage({ projectId }: PageProps) {
     // current one: the simulator keeps reporting the loaded names until the next Run.
     const renamedSinceRun = useRef(new Map<string, string>());
     const [loadAddressText, setLoadAddressText] = useState("0");
+    // "ligador-relocador": the linker adds the load address instead of the loader.
+    const [relocateInLinker, setRelocateInLinker] = useState(false);
     const [macroReport, setMacroReport] = useState<MacroReport | null>(null);
     const [macroView, setMacroView] = useState<MacroViewState>(NO_MACRO_VIEW);
     // The expansion last clicked in the Expansions table, with the report it
@@ -395,6 +397,7 @@ export default function EditorPage({ projectId }: PageProps) {
                 const link = readLinkSettings(projectToLoad.id);
                 setLinkSet(link.linkSet);
                 setLoadAddressText(link.loadAddress.toString(16).toUpperCase());
+                setRelocateInLinker(link.relocateInLinker);
                 setFiles(projectFiles);
                 setFolders(projectFolders);
                 setMemory(new Map());
@@ -456,8 +459,12 @@ export default function EditorPage({ projectId }: PageProps) {
     // The switches and the address belong to the project, in this browser.
     useEffect(() => {
         if (!project) return;
-        writeLinkSettings(project.id, { linkSet, loadAddress: loadAddress ?? readLinkSettings(project.id).loadAddress });
-    }, [linkSet, loadAddress, project]);
+        writeLinkSettings(project.id, {
+            linkSet,
+            loadAddress: loadAddress ?? readLinkSettings(project.id).loadAddress,
+            relocateInLinker,
+        });
+    }, [linkSet, loadAddress, project, relocateInLinker]);
 
     const toggleLink = useCallback((path: string) => {
         setLinkSet((current) => current.includes(path) ? current.filter((item) => item !== path) : [...current, path]);
@@ -804,7 +811,7 @@ export default function EditorPage({ projectId }: PageProps) {
             }
 
             // One file at address 0 is the load Run always sent; anything else links.
-            const steps = single ? await simulator.loadFile(startFile) : await simulator.loadFiles(linked, loadAddress);
+            const steps = single ? await simulator.loadFile(startFile) : await simulator.loadFiles(linked, loadAddress, relocateInLinker);
 
             const report = macroReportForFile(steps, startFile);
             setMacroReport(report);
@@ -833,7 +840,7 @@ export default function EditorPage({ projectId }: PageProps) {
             reportCommandError(error);
             console.error("Run failed:", error);
         }
-    }, [activeFile, applyExecutionEvents, executionSourceFile, files, folders, languageClient, linkSet, loadAddress, project, projectId, reportCommandError, simulator, t]);
+    }, [activeFile, applyExecutionEvents, executionSourceFile, files, folders, languageClient, linkSet, loadAddress, project, projectId, relocateInLinker, reportCommandError, simulator, t]);
 
     // After a step or a reset, open the file the next instruction is in (a linked program
     // spans files). MASMAPRG.ASM of the Run's own file stays open when execution is there.
@@ -1051,6 +1058,8 @@ export default function EditorPage({ projectId }: PageProps) {
                 loadAddress={loadAddressText}
                 loadAddressInvalid={loadAddress === null}
                 onLoadAddressChange={setLoadAddressText}
+                linkVariant={relocateInLinker ? "linker-relocator" : "linker"}
+                onLinkVariantChange={(variant) => setRelocateInLinker(variant === "linker-relocator")}
                 onRun={run}
                 onStep={step}
                 onReset={reset}

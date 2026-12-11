@@ -86,8 +86,8 @@ export class Simulator {
         return this.transport!.loadFile(file)
     }
 
-    public loadFiles(files: string[], loadAddress: number): Promise<ExecutionEvent[]> {
-        return this.transport!.loadFiles(files, loadAddress);
+    public loadFiles(files: string[], loadAddress: number, relocateInLinker = false): Promise<ExecutionEvent[]> {
+        return this.transport!.loadFiles(files, loadAddress, relocateInLinker);
     }
 
     private constructor() {

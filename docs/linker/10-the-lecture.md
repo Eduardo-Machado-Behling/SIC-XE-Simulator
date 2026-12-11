@@ -20,14 +20,20 @@ etapa*) asks for a two-pass linker and allows two variants:
 | *ligador-relocador* (linker and relocator) | the linker, because the load address is known in advance | an absolute loader |
 | *apenas um ligador* (only a linker) | the loader, at load time | a relocating loader |
 
-This project built the second one. `PROG.out` still counts from 0, its fields that hold an
-address carry `M +PROG`, and the loader adds the load address (chapters 6 and 7).
+This project offers both. *Apenas um ligador* is the default: `PROG.out` still counts
+from 0, its fields that hold an address carry `M +PROG`, and the loader adds the load
+address (chapters 6 and 7).
 
-The first variant would be a small change: start CSADDR at the load address instead of 0,
-and drop the `M +PROG` records from the output because nothing is left to relocate. The
-editor already knows the load address before it links, so either would work here. The
-second variant was chosen because `PROG.out` then stays valid for any load address and
-the linker can be tested without knowing where the program will run.
+The select in the top bar, beside the load address, switches to *ligador-relocador*. The
+linker then starts CSADDR at the load address instead of 0, so the ESTAB, the text and every
+resolved field are already absolute. It drops the `M +PROG` records from the output because
+nothing is left to relocate, and `PROG.out` starts at the load address. The loader sees a
+program that does not start at 0 and loads it where it says, unchanged: it is the absolute
+loader, and its relocation trace is empty. With load address 0 the two variants give the
+same result. The Linker tab states the variant of the last link.
+
+*Apenas um ligador* is the default because `PROG.out` then stays valid for any load
+address and the linker can be tested without knowing where the program will run.
 
 ## The lecture's vocabulary
 

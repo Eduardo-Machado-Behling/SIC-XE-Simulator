@@ -17,6 +17,9 @@ export type TopBarProps = {
     loadAddress?: string;
     loadAddressInvalid?: boolean;
     onLoadAddressChange?: (text: string) => void;
+    /** The link variant: the loader relocates ("linker") or the linker does. */
+    linkVariant?: "linker" | "linker-relocator";
+    onLinkVariantChange?: (variant: "linker" | "linker-relocator") => void;
     onRun: () => void;
     onStep: () => void;
     onReset: () => void;
@@ -32,6 +35,7 @@ const GHOST = "flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs text-zinc
 
 export function TopBar({
     title, runLabel, loadAddress = "0", loadAddressInvalid = false, onLoadAddressChange,
+    linkVariant = "linker", onLinkVariantChange,
     onRun, onStep, onReset, onClear, onOpenCommandPalette,
 }: TopBarProps) {
     const t = useT();
@@ -76,6 +80,16 @@ export function TopBar({
                     }`}
                 />
             </span>
+            <select
+                value={linkVariant}
+                onChange={(event) => onLinkVariantChange?.(event.target.value === "linker-relocator" ? "linker-relocator" : "linker")}
+                aria-label={t("top.linkVariant")}
+                title={t("top.linkVariantHint")}
+                className="rounded border border-zinc-700 bg-zinc-800 px-1.5 py-1 text-xs text-zinc-100 focus-visible:outline-2 focus-visible:outline-blue-400"
+            >
+                <option value="linker">{t("top.variantLinker")}</option>
+                <option value="linker-relocator">{t("top.variantRelocator")}</option>
+            </select>
             {loadAddressInvalid && (
                 <span role="alert" className="text-xs text-red-300">{t("top.loadAddressInvalid")}</span>
             )}

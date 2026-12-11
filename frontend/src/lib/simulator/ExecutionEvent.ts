@@ -279,6 +279,11 @@ export interface EstabRow {
 
 export interface LinkReport {
     loadAddress: number;
+    /**
+     * "linker": the loader relocates (ESTAB addresses are relative to 0).
+     * "linker-relocator": the linker relocated (ESTAB addresses are already absolute).
+     */
+    mode: "linker" | "linker-relocator";
     estab: EstabRow[];
     /** Each file's object program, as readable .obj text. */
     objects: { source: string; text: string }[];
@@ -413,7 +418,8 @@ function normalizeLinkReport(raw: unknown): LinkReport {
     if (trace.some((step) => step.pass !== "1" && step.pass !== "2" && step.pass !== "load")) {
         throw new TypeError("Invalid 'trace.pass' in ProgramLinked event");
     }
-    return raw as unknown as LinkReport;
+    // Reports from before the option existed have no mode.
+    return { ...raw, mode: raw.mode === "linker-relocator" ? "linker-relocator" : "linker" } as unknown as LinkReport;
 }
 
 export function bytesToNumber(bytes: number[]): number {

@@ -32,6 +32,9 @@ function LinkerTables({ linked }: { linked: LinkReport }) {
     return (
         <div className="flex-1 min-h-0 overflow-auto px-3 pb-3">
             <p className="pt-2 text-xs text-zinc-400">{t("link.loadAddress", { address: hex6(linked.loadAddress) })}</p>
+            <p className="text-xs text-zinc-400">
+                {t(linked.mode === "linker-relocator" ? "link.variantRelocator" : "link.variantLinker")}
+            </p>
             <SectionTitle>{t("link.estabTitle")}</SectionTitle>
             <table aria-label={t("link.estab")} className="w-full text-xs">
                 <thead className={HEAD}>
