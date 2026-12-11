@@ -24,6 +24,10 @@ export type ToolContext = {
     interruptsUnavailable: boolean;
     /** Live button byte of each Controller tool, by tool id. */
     controllerBytes: Record<string, number>;
+    /** The page's memory, and how many memory changes touched the PPU's regions (for redraws). */
+    memory: ReadonlyMap<number, number>;
+    memorySize: number;
+    ppuRevision: number;
     /** Ticks sent and the measured rate of each Clock tool, by tool id. */
     clockStats: Record<string, { ticks: number; hz: number }>;
 };

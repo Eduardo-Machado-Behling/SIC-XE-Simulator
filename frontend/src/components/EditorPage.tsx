@@ -14,6 +14,8 @@ import { newToolId, readTools, writeTools } from "@/lib/tools/storage";
 import { registerBuiltinTools } from "@/lib/tools/builtin";
 import { toolDefinition, toolDefinitions, toolTabLabel, type ToolInstance } from "@/lib/tools/registry";
 import { useToolDevices } from "@/lib/tools/useToolDevices";
+import { eventsTouchPpu, readHardware, type PpuHardware } from "@/lib/ppu/hardware";
+import { ScreenView } from "@/components/ScreenView";
 
 registerBuiltinTools();
 import { CommandPalette } from "@/components/CommandPalette";
@@ -231,6 +233,12 @@ export default function EditorPage({ projectId }: PageProps) {
     const [tools, setTools] = useState<ToolInstance[]>([]);
     const [rightTab, setRightTab] = useState("cpu");
     const [finder, setFinder] = useState<"add" | "tab" | null>(null);
+    // The PPU: its hardware (when the tool is added), and how many memory changes touched its regions.
+    const ppuConfig = tools.find((tool) => tool.kind === "ppu")?.config;
+    const ppuHardware: PpuHardware | null = useMemo(() => (ppuConfig ? readHardware(ppuConfig.hardware) : null), [ppuConfig]);
+    const ppuHardwareRef = useRef<PpuHardware | null>(null);
+    useEffect(() => { ppuHardwareRef.current = ppuHardware; }, [ppuHardware]);
+    const [ppuRevision, setPpuRevision] = useState(0);
     const [macroReport, setMacroReport] = useState<MacroReport | null>(null);
     const [macroView, setMacroView] = useState<MacroViewState>(NO_MACRO_VIEW);
     // The expansion last clicked in the Expansions table, with the report it
@@ -323,6 +331,7 @@ export default function EditorPage({ projectId }: PageProps) {
     // skips the one-instruction animation.
     const applyExecutionEvents = useCallback((events: ExecutionEvent[], animateInstruction = true, running = false) => {
         simulator.resolve(events, setMemory, setRegisters);
+        if (ppuHardwareRef.current && eventsTouchPpu(events, ppuHardwareRef.current)) setPpuRevision((revision) => revision + 1);
         if (events.some((event) => event.type === "ProgramAssembled" || event.type === "ProgramCleared")) {
             setSymbols(symbolsFromEvents(events));
             setLiterals(literalsFromEvents(events));
@@ -1448,6 +1457,7 @@ export default function EditorPage({ projectId }: PageProps) {
                                         maximized={maximized}
                                         onToggleMaximized={() => setFullScreen(!maximized)}
                                         onSelectedChange={setBottomTab}
+                                        screen={ppuHardware ? <ScreenView memory={memory} hardware={ppuHardware} revision={ppuRevision} /> : undefined}
                                         terminal={
                                             <Console
                                                 onCommand={handleConsoleCommand}
@@ -1468,7 +1478,7 @@ export default function EditorPage({ projectId }: PageProps) {
                     />
 
                     <Panel defaultSize="30%" minSize="20%" maxSize="70%" inert={maximized}>
-                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} literals={literals} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} speed={speed} onSpeedChange={setSpeed} tools={tools} toolContext={{ simulator, projectId: project.id, tools, interruptsUnavailable: toolDevices.interruptsUnavailable, controllerBytes: toolDevices.controllerBytes, clockStats: toolDevices.clockStats }} onChangeTool={changeTool} onRemoveTool={removeTool} onAddToolClick={() => setFinder("add")} selectedTab={rightTab} onSelectTab={setRightTab} />
+                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} literals={literals} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} speed={speed} onSpeedChange={setSpeed} tools={tools} toolContext={{ simulator, projectId: project.id, tools, interruptsUnavailable: toolDevices.interruptsUnavailable, controllerBytes: toolDevices.controllerBytes, clockStats: toolDevices.clockStats, memory, memorySize: arch?.memory.address_space_size ?? 1 << 20, ppuRevision }} onChangeTool={changeTool} onRemoveTool={removeTool} onAddToolClick={() => setFinder("add")} selectedTab={rightTab} onSelectTab={setRightTab} />
                     </Panel>
                 </Group>
             </main>

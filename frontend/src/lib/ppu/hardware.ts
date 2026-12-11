@@ -1,6 +1,8 @@
 // The picture processor's hardware description: where its regions sit in memory and what the
 // 64 master colours are. A hardware preset is one of these (spec: tools design, section 3).
 
+import type { ExecutionEvent } from "@/lib/simulator/ExecutionEvent";
+
 export type PpuHardware = {
     width: number;
     height: number;
@@ -57,6 +59,25 @@ export function ppuRegions(hw: PpuHardware): [number, number][] {
         [hw.patterns, hw.patterns + 4095],
         [hw.control, hw.control],
     ];
+}
+
+/** Whether memory events change what the PPU shows: a write into one of its regions, or memory cleared. */
+export function eventsTouchPpu(events: ExecutionEvent[], hw: PpuHardware): boolean {
+    const regions = ppuRegions(hw);
+    return events.some((event) => {
+        if (event.type === "MemoryCleared") return true;
+        if (event.type !== "MemoryWrite") return false;
+        const last = event.address + event.bytes.length - 1;
+        return regions.some(([from, to]) => event.address <= to && last >= from);
+    });
+}
+
+/** Why a hardware cannot be used: a region past the end of memory, or two regions that overlap. */
+export function validateHardware(hw: PpuHardware, memorySize: number): "outside" | "overlap" | null {
+    const regions = ppuRegions(hw);
+    if (regions.some(([from, to]) => from < 0 || to >= memorySize)) return "outside";
+    const sorted = [...regions].sort((a, b) => a[0] - b[0]);
+    return sorted.some(([, to], index) => index + 1 < sorted.length && sorted[index + 1][0] <= to) ? "overlap" : null;
 }
 
 /** A stored hardware description, or the NES one when it is missing or malformed. */
