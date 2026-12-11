@@ -55,7 +55,7 @@ function symbolTable(events) {
 
 export default function defaultSources(ctx) {
   describe('default project files of the frontend', () => {
-    it('macro.asm expands, assembles and runs to HALT with N = 10, MAIOR = 10, TRIPLO = 30', async () => {
+    it('macro.asm expands, assembles and runs to HALT with N = 10, MAIOR = 10, TRIPLO = 30, NC = 10, VALN = 10', async () => {
       const { client, response } = await openDefaultProject(ctx, 'macro.asm');
       try {
         assert.ok(response.result, `load %macro.asm failed: ${JSON.stringify(response.error)}`);
@@ -65,7 +65,7 @@ export default function defaultSources(ctx) {
         assert.equal(details.hasMacros, true);
         assert.deepEqual(details.diagnostics, []);
         assert.deepEqual(details.expansions.map((x) => [x.serial, x.macro, x.parent]), [
-          [1, 'DOBRA', null], [2, 'SOMA', 1], [3, 'MAXIMO', null], [4, 'ESCALA', null], [5, 'MULTK', null],
+          [1, 'DOBRA', null], [2, 'SOMA', 1], [3, 'MAXIMO', null], [4, 'ESCALA', null], [5, 'MULTK', null], [6, 'COPIA', null],
         ]);
 
         // Memory as the MemoryWrite events leave it: the loaded program, then each step.
@@ -86,9 +86,9 @@ export default function defaultSources(ctx) {
           step.result.filter((event) => event.type === 'InstructionExecuted')
             .forEach((event) => executed.push(event.instruction?.mnemonic));
         }
-        // DOBRA 3, MAXIMO 4 (JGT skips LDA M), MULTK 3, then HALT: 11 steps.
-        assert.deepEqual(executed, ['LDA', 'ADD', 'STA', 'LDA', 'COMP', 'JGT', 'STA', 'LDA', 'MUL', 'STA', 'HALT']);
-        assert.equal(steps, 11);
+        // DOBRA 3, MAXIMO 4 (JGT skips LDA M), MULTK 3, COPIA 3, then HALT: 14 steps.
+        assert.deepEqual(executed, ['LDA', 'ADD', 'STA', 'LDA', 'COMP', 'JGT', 'STA', 'LDA', 'MUL', 'STA', 'LDA', 'STA', 'STA', 'HALT']);
+        assert.equal(steps, 14);
 
         const word = (name) => {
           assert.ok(symbols.has(name), `symbol ${name} in the symbol table`);
@@ -97,6 +97,8 @@ export default function defaultSources(ctx) {
         assert.deepEqual(word('N'), [0x00, 0x00, 0x0a], 'N = 0x00000A');
         assert.deepEqual(word('MAIOR'), [0x00, 0x00, 0x0a], 'MAIOR = 0x00000A');
         assert.deepEqual(word('TRIPLO'), [0x00, 0x00, 0x1e], 'TRIPLO = 0x00001E');
+        assert.deepEqual(word('NC'), [0x00, 0x00, 0x0a], 'NC = 0x00000A');
+        assert.deepEqual(word('VALN'), [0x00, 0x00, 0x0a], 'VALN = 0x00000A');
       } finally {
         client.close();
       }

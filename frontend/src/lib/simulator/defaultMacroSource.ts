@@ -2,7 +2,8 @@ export const DEFAULT_MACRO_SOURCE = `. SIC/XE macro tour. Read it from top to bo
 .
 . This tour shows the macro language: a definition, positional and
 . keyword parameters, the label parameter, a nested call, unique
-. labels with .SER, and a macro whose call defines another macro.
+. labels with .SER, parameter concatenation, and a macro whose call
+. defines another macro.
 .
 . The macro processor runs before the assembler. It reads macro.asm
 . once, in one pass, and writes MASMAPRG.ASM: macro.asm without its
@@ -100,25 +101,39 @@ FIM.SER STA R
 .    names, formal names and the keyword of a keyword actual (the Q
 .    of Q=M) can be written in any case. So maximo q=M,p=N would call
 .    MAXIMO just as the MAXIMO call in the program below does.
+. 9. Concatenation joins a parameter to the text around it. Text
+.    before a parameter: write a dot before the formal, VAL.V, the
+.    same rule as FIM.SER; with V = N it gives VALN. Text after a
+.    parameter: write -> right after the formal, V->C; with V = N it
+.    gives NC. A -> anywhere else is plain text.
+        MCDEFN
+        COPIA V              ; V->C = V and VAL.V = V
+        LDA V
+        STA V->C
+        STA VAL.V
+        MCEND
 .
 . The program. MAXIMO gets its keyword actuals in another order
 . than its prototype, and R takes its default. After a run to HALT:
-. N = 10 (0x00000A), MAIOR = 10 (0x00000A), TRIPLO = 30 (0x00001E).
+. N = 10 (0x00000A), MAIOR = 10 (0x00000A), TRIPLO = 30 (0x00001E),
+. NC = VALN = 10.
 PROG    START 0x0000
 INICIO  DOBRA N              ; N = N + N = 10
         MAXIMO Q=M,P=N       ; MAIOR = max(N, M) = 10
         ESCALA 3             ; defines MULTK with K = 3
         MULTK N,TRIPLO       ; TRIPLO = N * 3 = 30
+        COPIA N              ; NC = VALN = N = 10
         HALT
 N       WORD 5
 M       WORD 7
 MAIOR   RESW 1
 TRIPLO  RESW 1
+NC      RESW 1
+VALN    RESW 1
         END INICIO
 
 . Not supported:
 . - conditional macros (AIF/AGO);
-. - parameter concatenation;
 . - &SYSLIST;
 . - Beck's syntax (MACRO/MEND/&PARAM);
 . - the "version 1" prototype INCR MCDEFN L,A: MCDEFN takes no
