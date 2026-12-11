@@ -20,6 +20,7 @@
 #include "architecture/events/ProgramAssembled.hpp"
 #include "architecture/events/ProgramLinked.hpp"
 #include "architecture/events/ProgramCleared.hpp"
+#include "architecture/events/InputRequested.hpp"
 #include "architecture/events/ProgramHalted.hpp"
 #include "assembler/linker.hpp"
 #include "assembler/loader.hpp"
@@ -74,6 +75,7 @@ const ArchitectureInfo& SICXE::info() const noexcept {
 
 void SICXE::reset() {
     m_halted = false;
+    m_devices.input.clear();
 
     for (auto& r : m_info.registers) {
         if (r.name == "PC")
@@ -91,6 +93,7 @@ void SICXE::clear() {
     m_assembler.clear();
     m_instructionSourceLines.clear();
     m_halted = false;
+    m_devices.input.clear();
 
     for (auto& r : m_info.registers) {
         if (r.name == "PC")
@@ -144,7 +147,15 @@ std::size_t SICXE::step(std::size_t count) {
                                                  m_instructionExecutor,
                                                  pc);
 
-            instruction.execute();
+            // An RD with nothing to read waits, and nothing of it has run.
+            if (instruction.description != nullptr && instruction.description->mnemonic == "RD" &&
+                instruction.value_operand() == INPUT_DEVICE && m_devices.input.empty()) {
+                m_instructionExecutor.execute(
+                    std::make_unique<architecture::events::InputRequested>(INPUT_DEVICE));
+                break;
+            }
+
+            instruction.execute(&m_devices);
             ++executed;
             m_halted = instruction.description != nullptr &&
                        instruction.description->mnemonic == "HALT";
@@ -305,4 +316,8 @@ std::vector<ExecutionEvent> SICXE::consume_events() {
     }
 
     return events;
+}
+
+void SICXE::provide_input(const std::vector<std::uint8_t>& bytes) {
+    m_devices.input.insert(m_devices.input.end(), bytes.begin(), bytes.end());
 }

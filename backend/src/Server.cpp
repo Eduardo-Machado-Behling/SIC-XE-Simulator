@@ -118,7 +118,7 @@ void Server::setup_http() {
 }
 
 // TODO: this a Jerry-rig, a Jury-rig, a Makeshift solution, a MacGyver, a Quick fix, a Kludge, ...
-enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP };
+enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP, INPUT };
 
 constexpr std::size_t MAX_STEP_COUNT = 10000;
 
@@ -130,6 +130,8 @@ const std::vector<std::pair<std::regex, Command>> patterns = {
     {std::regex{R"(^clear$)"}, Command::CLEAR},
     // step [<count>]; a count is 1..10000 (checked below).
     {std::regex{R"(^step(?: ([0-9]{1,6}))?$)"}, Command::STEP},
+    // input [<text>]; the text is the rest of the line, as typed (no text is an empty line).
+    {std::regex{R"(^input(?: (.*))?$)"}, Command::INPUT},
 };
 
 void Server::setup_ws() {
@@ -236,6 +238,11 @@ void Server::setup_ws() {
                                         throw std::runtime_error("step count must be between 1 and 10000");
                                 }
                                 const EventBatch batch = simulator.step(count);
+                                response = {{"id", id}, {"result", batch.events}};
+                                break;
+                            }
+                            case Command::INPUT: {
+                                const EventBatch batch = simulator.input(match[1].str());
                                 response = {{"id", id}, {"result", batch.events}};
                                 break;
                             }

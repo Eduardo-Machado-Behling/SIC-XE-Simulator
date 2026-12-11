@@ -42,6 +42,9 @@ public:
     // is waiting for input. Returns the number of instructions executed.
     virtual std::size_t step(std::size_t count) = 0;
 
+    // Queues bytes for the input device; RD reads them in order.
+    virtual void provide_input(const std::vector<std::uint8_t>& bytes) = 0;
+
     virtual std::vector<ExecutionEvent> consume_events() = 0;
 
 	virtual std::vector<ExecutionEvent> load_file(std::string& string) = 0;
