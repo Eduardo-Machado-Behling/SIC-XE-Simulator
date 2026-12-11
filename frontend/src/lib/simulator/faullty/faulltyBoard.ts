@@ -145,8 +145,7 @@ RFNEXT  LDT     #1
         J       RF
 RFEND   LDA     DROPS
         STA     ROWSN
-        JSUB    ZEROROWS          ; the rows at the top are empty now
-        RSUB
+        J       ZEROROWS          ; the rows at the top are empty now; it returns to our caller
 . ZEROROWS: empties the cells of rows 0 to ROWSN - 1.
 ZEROROWS LDS    #0
         LDA     ROWSN

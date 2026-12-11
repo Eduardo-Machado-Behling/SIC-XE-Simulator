@@ -16,7 +16,7 @@ export const FAULLTY_MAIN = `. FAuLLty, a falling-block game for the SIC/XE cons
 .   gfx     tiles and palettes
 . The states: 0 title, 1 playing, 2 paused, 3 clearing rows, 4 game over, 5 redraw, 6 next piece.
 FAULTY  ENTRY   0
-        EXTDEF  STATE,SCORE,LINES,LEVEL
+        EXTDEF  STATE,SCORE,LINES,LEVEL,GLIM,GRAVC,CLEARC
         EXTREF  IOH,INITGFX,INITSCR,INPUTFR,FRAMES,PRESS,BTNS
         EXTREF  RNGSTEP,RNGSEED,RANDPIECE,CLEARBOARD,SPAWN,NEXTP,TRYMOVE,MDX,MDY,MDR
         EXTREF  PX,PY,ROT,PID,CX,CY,CR,CP,LOCKP,FULLROWS,REMOVEFULL,NFULL

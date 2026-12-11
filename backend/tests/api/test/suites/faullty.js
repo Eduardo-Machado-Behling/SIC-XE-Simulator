@@ -31,6 +31,30 @@ function pieceTiles(game) {
   return found;
 }
 
+/** Fills the `count` bottom rows of the board but the last column, then drops an upright I into the gap. */
+async function dropIntoGap(game, count) {
+  for (let row = 0; row < 20; row += 1) await game.poke(game.address('BOARD') + 4 + row * 32, new Array(10).fill(0));
+  for (let row = 20 - count; row < 20; row += 1) {
+    for (let column = 0; column < 9; column += 1) await game.setCell(row, column, 1);
+  }
+  await game.set('PID', 1);
+  await game.set('ROT', 3); // upright in the first column of its box
+  await game.set('PX', 9);
+  await game.set('PY', 0);
+  await game.tap(BUTTON.UP);
+}
+
+/** Runs frames until the game is playing again after a clear (at most 60). */
+async function untilPlaying(game, state = STATE.PLAYING) {
+  for (let i = 0; i < 60 && game.word('STATE') !== state; i += 1) await game.frame();
+  assert.equal(game.word('STATE'), state);
+  await game.frames(2);
+}
+
+const column = (game, index) => Array.from({ length: 20 }, (_, row) => game.cell(row, index));
+const rowsOf = (game, ...rows) => rows.map((row) => Array.from({ length: 10 }, (_, c) => game.cell(row, c)).join(''));
+const EMPTY_ROW = '0000000000';
+
 export default function faullty(ctx) {
   describe('FAuLLty', () => {
     it('starts: the frame loop counts the Clock, the PPU is on and the title screen is drawn', async () => {
@@ -184,6 +208,186 @@ export default function faullty(ctx) {
         await game.setCell(1, 3, 2); // the O's left column after one step left
         await game.tap(BUTTON.LEFT);
         assert.equal(game.signed('PX'), 3, 'a block stops it');
+      } finally {
+        game.close();
+      }
+    });
+
+    it('falls a row every 48 frames at level 0', async () => {
+      const game = await begin(ctx);
+      try {
+        const falls = [];
+        let last = game.word('PY');
+        for (let i = 0; i < 110; i += 1) {
+          await game.frame();
+          if (game.word('PY') !== last) falls.push(game.word('FRAMES'));
+          last = game.word('PY');
+        }
+        assert.equal(falls.length, 2);
+        assert.equal(falls[1] - falls[0], 48);
+        assert.equal(game.word('GLIM'), 48);
+      } finally {
+        game.close();
+      }
+    });
+
+    it('scores a point a row for a soft drop and two for a hard drop', async () => {
+      const game = await begin(ctx);
+      try {
+        await game.set('PID', 2);
+        await game.set('PX', 3);
+        const top = game.word('PY');
+        await game.buttons(BUTTON.DOWN);
+        await game.frames(5);
+        await game.buttons(0);
+        await game.frames(2);
+        assert.equal(game.word('PY') - top, 5, 'one row a frame while Down is held');
+        assert.equal(game.word('SCORE'), 5, 'one point a row');
+        await game.tap(BUTTON.UP);
+        assert.equal(game.word('SCORE'), 5 + 2 * (18 - 5), 'two points a row of a hard drop (an O ends on rows 18-19)');
+        assert.equal(game.cell(19, 4) > 0 && game.cell(18, 5) > 0, true, 'the piece is part of the board');
+        await untilPlaying(game);
+        assert.equal(game.word('PY'), 0, 'the next piece is at the top');
+      } finally {
+        game.close();
+      }
+    });
+
+    for (const [count, points] of [[1, 50], [2, 200], [3, 450], [4, 800]]) {
+      it(`clears ${count} row${count > 1 ? 's' : ''} for ${points} points, with the rows above falling`, async () => {
+        const game = await begin(ctx);
+        try {
+          await dropIntoGap(game, count);
+          assert.equal(game.word('STATE'), STATE.CLEARING, 'the full rows blink first');
+          await untilPlaying(game);
+          assert.equal(game.word('SCORE'), 32 + points, 'the drop of the I (16 rows) and the clear');
+          assert.equal(game.word('LINES'), count);
+          assert.equal(game.word('LEVEL'), 0);
+          // the I filled the last column of rows 16-19: what was above the cleared rows falls by `count`
+          assert.deepEqual(column(game, 9).map((code) => (code > 0 ? 1 : 0)).join(''), '0'.repeat(16 + count) + '1'.repeat(4 - count));
+          assert.equal(rowsOf(game, 0, 5, 12, 19).slice(0, 3).every((row) => row === EMPTY_ROW), true);
+          assert.ok(game.instructions.every((executed) => executed < 4000), `worst frame ${Math.max(...game.instructions)} < 4000`);
+        } finally {
+          game.close();
+        }
+      });
+    }
+
+    it('clears full rows anywhere: separated rows, and rows at the top', async () => {
+      const game = await begin(ctx);
+      try {
+        // three full rows with gaps between them; the O lands on the first and fills nothing more
+        for (const row of [6, 8, 9]) for (let c = 0; c < 10; c++) await game.setCell(row, c, 3);
+        await game.setCell(7, 0, 2);
+        await game.set('PID', 2);
+        await game.set('PX', 3);
+        await game.set('PY', 0);
+        await game.tap(BUTTON.UP);
+        await untilPlaying(game);
+        assert.equal(game.word('LINES'), 3);
+        assert.equal(game.word('SCORE'), 8 + 450, 'four rows of hard drop and three lines');
+        assert.deepEqual(rowsOf(game, 6, 10, 11), [EMPTY_ROW, EMPTY_ROW, EMPTY_ROW]);
+        assert.equal(game.cell(9, 0), 2, 'the lone block fell two rows');
+        assert.equal(game.cell(7, 4) > 0 && game.cell(8, 5) > 0, true, 'the O fell three rows');
+        assert.equal(game.cell(6, 4) + game.cell(5, 5), 0);
+      } finally {
+        game.close();
+      }
+
+      const top = await begin(ctx);
+      try {
+        // two full rows at the very top, made by the piece that cannot fall
+        for (const row of [0, 1]) for (let c = 0; c < 10; c++) if (c !== 4 && c !== 5) await top.setCell(row, c, 1);
+        await top.setCell(2, 4, 3);
+        await top.setCell(2, 5, 3);
+        await top.set('PID', 2);
+        await top.set('PX', 3);
+        await top.set('PY', 0);
+        await top.tap(BUTTON.UP);
+        await untilPlaying(top);
+        assert.equal(top.word('LINES'), 2);
+        assert.equal(top.word('SCORE'), 200);
+        assert.deepEqual(rowsOf(top, 0, 1, 2), [EMPTY_ROW, EMPTY_ROW, '0000330000']);
+      } finally {
+        top.close();
+      }
+    });
+
+    it('goes up a level every 10 lines and falls faster', async () => {
+      const game = await begin(ctx);
+      try {
+        await game.set('LINES', 9);
+        await dropIntoGap(game, 1);
+        await untilPlaying(game);
+        assert.equal(game.word('LINES'), 10);
+        assert.equal(game.word('LEVEL'), 1);
+        assert.equal(game.word('GLIM'), 44, '48 - 4 per level');
+        assert.equal(game.word('SCORE'), 32 + 50, 'the clear counted at the old level');
+        await game.set('LINES', 19);
+        await dropIntoGap(game, 1);
+        await untilPlaying(game);
+        assert.equal(game.word('LEVEL'), 2);
+        assert.equal(game.word('SCORE'), 32 + 50 + 32 + 100, 'a clear at level 1 is worth double');
+        await game.set('LINES', 159);
+        await game.set('LEVEL', 15);
+        await dropIntoGap(game, 1);
+        await untilPlaying(game);
+        assert.equal(game.word('LEVEL'), 15, 'the level stops at 15');
+        assert.equal(game.word('GLIM'), 4, 'a row every 4 frames at the most');
+      } finally {
+        game.close();
+      }
+    });
+
+    it('pauses with Start: nothing moves and only Start answers', async () => {
+      const game = await begin(ctx);
+      try {
+        await game.set('PID', 3);
+        await game.set('PX', 3);
+        await game.tap(BUTTON.START);
+        assert.equal(game.word('STATE'), STATE.PAUSED);
+        const piece = [game.word('PX'), game.word('PY'), game.word('ROT'), game.word('GRAVC')];
+        const score = game.word('SCORE');
+        for (const bits of [BUTTON.LEFT, BUTTON.RIGHT, BUTTON.A, BUTTON.B, BUTTON.UP]) await game.tap(bits);
+        await game.buttons(BUTTON.DOWN);
+        await game.frames(60);
+        await game.buttons(0);
+        await game.frames(2);
+        assert.deepEqual([game.word('PX'), game.word('PY'), game.word('ROT'), game.word('GRAVC')], piece, 'frozen: gravity and input');
+        assert.equal(game.word('SCORE'), score);
+        assert.equal(text(game, 21, 23, 6), 'PAUSED');
+        await game.tap(BUTTON.START);
+        assert.equal(game.word('STATE'), STATE.PLAYING);
+        assert.notEqual(text(game, 21, 23, 6), 'PAUSED');
+        await game.tap(BUTTON.RIGHT);
+        assert.equal(game.word('PX'), piece[0] + 1, 'moves again');
+      } finally {
+        game.close();
+      }
+    });
+
+    it('ends when a new piece lands on blocks, and Start returns to the title and starts a new game', async () => {
+      const game = await begin(ctx);
+      try {
+        for (let c = 0; c < 9; c++) await game.setCell(1, c, 1); // no full row, but the spawn box is blocked
+        await game.set('PID', 2);
+        await game.set('PX', 3);
+        await game.tap(BUTTON.UP);
+        await game.frames(4);
+        assert.equal(game.word('STATE'), STATE.OVER);
+        assert.equal(text(game, 21, 23, 9), 'GAME OVER');
+        await game.tap(BUTTON.LEFT);
+        assert.equal(game.word('STATE'), STATE.OVER, 'only Start answers');
+        await game.tap(BUTTON.START);
+        await game.frames(4);
+        assert.equal(game.word('STATE'), STATE.TITLE);
+        assert.equal(text(game, 27, 10, 11), 'PRESS START');
+        assert.equal(game.cell(1, 0), 0, 'the board is empty again');
+        await game.tap(BUTTON.START);
+        await game.frames(4);
+        assert.equal(game.word('STATE'), STATE.PLAYING);
+        assert.equal(game.word('SCORE'), 0);
+        assert.equal(game.word('LINES'), 0);
       } finally {
         game.close();
       }
