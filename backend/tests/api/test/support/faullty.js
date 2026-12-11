@@ -4,10 +4,13 @@
 
 import assert from 'node:assert/strict';
 
+import { FAULLTY_BOARD } from '../../../../../frontend/src/lib/simulator/faullty/faulltyBoard.ts';
 import { FAULLTY_GFX } from '../../../../../frontend/src/lib/simulator/faullty/faulltyGfx.ts';
 import { FAULLTY_INPUT } from '../../../../../frontend/src/lib/simulator/faullty/faulltyInput.ts';
 import { FAULLTY_MAIN } from '../../../../../frontend/src/lib/simulator/faullty/faulltyMain.ts';
+import { FAULLTY_PIECES } from '../../../../../frontend/src/lib/simulator/faullty/faulltyPieces.ts';
 import { FAULLTY_RENDER } from '../../../../../frontend/src/lib/simulator/faullty/faulltyRender.ts';
+import { FAULLTY_RNG } from '../../../../../frontend/src/lib/simulator/faullty/faulltyRng.ts';
 import { sessionWithProject } from './fixtures.js';
 import { openSimulator } from '../suites/ws-macros.js';
 
@@ -15,8 +18,11 @@ import { openSimulator } from '../suites/ws-macros.js';
 export const FAULLTY_FILES = {
   'faullty/main.asm': FAULLTY_MAIN,
   'faullty/input.asm': FAULLTY_INPUT,
-  'faullty/gfx.asm': FAULLTY_GFX,
+  'faullty/pieces.asm': FAULLTY_PIECES,
+  'faullty/board.asm': FAULLTY_BOARD,
   'faullty/render.asm': FAULLTY_RENDER,
+  'faullty/gfx.asm': FAULLTY_GFX,
+  'faullty/rng.asm': FAULLTY_RNG,
 };
 export const FAULLTY_ORDER = Object.keys(FAULLTY_FILES);
 
@@ -111,6 +117,26 @@ export async function openGame(ctx, files, order) {
       await game.frame();
       await game.buttons(0);
       await game.frame();
+    },
+    /** The word as a signed number. */
+    signed(name) {
+      const value = game.word(name);
+      return value >= 0x800000 ? value - 0x1000000 : value;
+    },
+    /** Sets a word of the program (a poke, so Step Back would treat it as the new start). */
+    async set(name, value) {
+      await game.poke(game.address(name), [(value >> 16) & 255, (value >> 8) & 255, value & 255]);
+    },
+    /** The board cell (0 empty, 1-4 a block) at a row and column. */
+    cell(row, column) {
+      return game.at(game.address('BOARD') + 4 + row * 32 + column);
+    },
+    async setCell(row, column, code) {
+      await game.poke(game.address('BOARD') + 4 + row * 32 + column, [code]);
+    },
+    /** The tile map's row as text (a blank for a tile that is 0). */
+    tiles(row, column, length) {
+      return Array.from({ length }, (_, i) => game.at(0x80000 + row * 32 + column + i));
     },
     async poke(address, bytes) {
       apply(await command(`poke ${address.toString(16)} ${bytes.map((byte) => byte.toString(16).padStart(2, '0')).join('')}`));
