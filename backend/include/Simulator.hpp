@@ -32,7 +32,9 @@ public:
 
     EventBatch load_file(const std::string& filepath);
     // Links the files (the ENTRY file first, then this order) and loads them at loadAddress.
-    EventBatch load_files(const std::vector<std::string>& filepaths, std::uint64_t loadAddress);
+    // With relocateInLinker the linker relocates and the loader is absolute (the variant "ligador-relocador").
+    EventBatch load_files(const std::vector<std::string>& filepaths, std::uint64_t loadAddress,
+                          bool relocateInLinker = false);
 
     const std::unordered_set<std::string>& ListAvailableArchitectures();
     const ArchitectureInfo* currentInfo();

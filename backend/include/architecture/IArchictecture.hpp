@@ -44,9 +44,12 @@ public:
 	virtual std::vector<ExecutionEvent> load_file(std::string& string) = 0;
 
     // Assembles, links and loads `files` (the ENTRY file first, then the order given) at
-    // `loadAddress`. Throws std::runtime_error with the diagnostics, memory untouched.
+    // `loadAddress`. With `relocateInLinker` the linker relocates and the loader is absolute;
+    // otherwise the loader relocates. Throws std::runtime_error with the diagnostics, memory
+    // untouched.
     virtual std::vector<ExecutionEvent> load_files(const std::vector<SourceFile>& files,
-                                                   std::uint32_t loadAddress) = 0;
+                                                   std::uint32_t loadAddress,
+                                                   bool relocateInLinker) = 0;
 
 protected:
     MemoryAccessor m_memoryAccessor;

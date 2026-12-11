@@ -22,7 +22,8 @@ public:
     std::vector<ExecutionEvent> consume_events() override;
     std::vector<ExecutionEvent> load_file(std::string& content) override;
     std::vector<ExecutionEvent> load_files(const std::vector<SourceFile>& files,
-                                           std::uint32_t loadAddress) override;
+                                           std::uint32_t loadAddress,
+                                           bool relocateInLinker = false) override;
 
 private:
     ArchitectureInfo m_info;

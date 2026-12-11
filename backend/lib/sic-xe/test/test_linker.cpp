@@ -417,6 +417,59 @@ TEST(base_relative_mixing_absolute_and_relative_is_fixed) {
   CHECK(link({load("a.asm", "MAIN ENTRY 0\n RSUB\n END\n"), load("b.asm", both)}).ok());
 }
 
+// ---------------------------------------------------------------------------
+// The linker-relocator variant: the linker relocates with the load address, the loader is absolute.
+TEST(relocator_matches_relocating_loader) {   // Review Focus 1
+  const LinkResult a = link(fig38());
+  const LinkResult b = link(fig38(), {true, 0x4000});
+  CHECK(a.ok());
+  CHECK(b.ok());
+  const ControlSection& sa = a.linked.sections[0];
+  const ControlSection& sb = b.linked.sections[0];
+  CHECK(sb.mods.empty());
+  CHECK(sb.start == 0x4000);
+  CHECK(sb.length == sa.length);
+  CHECK(a.estab.size() == b.estab.size());
+  if (a.estab.size() == b.estab.size())
+    for (std::size_t i = 0; i < a.estab.size(); ++i)
+      if (a.estab[i].symbol.empty()) CHECK(b.estab[i].address == a.estab[i].address + 0x4000);
+  const LoadResult la = relocateAndLoad(a, 0x4000, 0x100000);
+  const LoadResult lb = relocateAndLoad(b, 0, 0x100000);
+  CHECK(la.ok());
+  CHECK(lb.ok());
+  CHECK(lb.trace.empty());
+  CHECK(la.entryPoint == lb.entryPoint);
+  CHECK(memoryBytes(la.memory, 0x4000, sa.length) == memoryBytes(lb.memory, 0x4000, sa.length));
+  CHECK(!memoryBytes(lb.memory, 0x4000, sa.length).empty());
+  CHECK(la.sourceMap.size() == lb.sourceMap.size());
+  if (la.sourceMap.size() == lb.sourceMap.size())
+    for (std::size_t i = 0; i < la.sourceMap.size(); ++i)
+      CHECK(la.sourceMap[i].address == lb.sourceMap[i].address && la.sourceMap[i].file == lb.sourceMap[i].file &&
+            la.sourceMap[i].line == lb.sourceMap[i].line);
+}
+
+TEST(relocator_at_zero_is_link_only) {   // Review Focus 2
+  const LinkResult a = link(fig38());
+  const LinkResult b = link(fig38(), {true, 0});
+  CHECK(renderObjectText(a.linked, a.origins).text == renderObjectText(b.linked, b.origins).text);
+  CHECK(a.linked.sections[0].mods.size() == b.linked.sections[0].mods.size());
+  CHECK(!b.linked.sections[0].mods.empty());
+}
+
+TEST(relocator_rejects_absolute_program) {   // Review Focus 3
+  const std::string source = "PROG START 1000\n LDA #1\n END PROG\n";
+  CHECK(link({load("a.asm", source)}, {true, 0}).ok());
+  CHECK(hasDiag(link({load("a.asm", source)}, {true, 0x2000}), "a.asm", 1,
+                "an absolute program cannot be relocated; set the load address to 0"));
+}
+
+TEST(relocator_object_text_has_no_m_records) {
+  const LinkResult r = link(fig38(), {true, 0x4000});
+  const auto lines = linesOf(renderObjectText(r.linked, r.origins).text);
+  for (const auto& l : lines) CHECK(l.empty() || l[0] != 'M');
+  CHECK(!lines.empty() && lines[0].find("004000") != std::string::npos);
+}
+
 int main(int argc, char** argv) {
   if (argc > 2) {
     std::fprintf(stderr, "Usage: %s [test_case]\n", argv[0]);

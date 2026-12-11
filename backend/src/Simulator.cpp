@@ -32,7 +32,8 @@ EventBatch Simulator::load_file(const std::string& filepath) {
     return load_files({filepath}, 0);
 }
 
-EventBatch Simulator::load_files(const std::vector<std::string>& filepaths, std::uint64_t loadAddress) {
+EventBatch Simulator::load_files(const std::vector<std::string>& filepaths, std::uint64_t loadAddress,
+                                 bool relocateInLinker) {
     // A Run starts a new program, so undo never reaches back past it; without this
     // the log (with a 1 MiB memory snapshot per Run) only grows.
     m_eventManager.clear();
@@ -55,7 +56,7 @@ EventBatch Simulator::load_files(const std::vector<std::string>& filepaths, std:
         files.push_back({path, m_currentProject.files.at(path)});
     }
 
-    m_architectureManager.get()->load_files(files, static_cast<std::uint32_t>(loadAddress));
+    m_architectureManager.get()->load_files(files, static_cast<std::uint32_t>(loadAddress), relocateInLinker);
 
     const std::size_t to = m_eventManager.size();
     return {from, to, m_eventManager.events_since(from)};

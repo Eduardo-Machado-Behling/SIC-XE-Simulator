@@ -142,7 +142,7 @@ void SICXE::step() {
 }
 
 std::vector<ExecutionEvent> SICXE::load_file(std::string& content) {
-    return load_files({{"", content}}, 0);
+    return load_files({{"", content}}, 0, false);
 }
 
 void SICXE::load_hex_dump(const std::string& content) {
@@ -182,7 +182,8 @@ std::string formatForFile(const std::string& path, const std::vector<sicxe::Diag
 } // namespace
 
 std::vector<ExecutionEvent> SICXE::load_files(const std::vector<SourceFile>& files,
-                                              std::uint32_t loadAddress) {
+                                              std::uint32_t loadAddress,
+                                              bool relocateInLinker) {
     // Loading establishes a fresh memory/register/assembler state. These
     // mutations are recorded before parsing so a failed load still reports
     // the cleared state to the client through the websocket error response.
@@ -230,12 +231,14 @@ std::vector<ExecutionEvent> SICXE::load_files(const std::vector<SourceFile>& fil
             inputs.push_back({file.path, std::move(assembled.object)});
         }
 
-        const sicxe::LinkResult linked = sicxe::link(std::move(inputs));
+        // Linker-relocator: the linker starts at the load address, so the program is absolute
+        // and the loader (which only relocates a program that starts at 0) moves nothing.
+        const sicxe::LinkResult linked = sicxe::link(std::move(inputs), {relocateInLinker, loadAddress});
         const sicxe::LoadResult loaded = linked.ok()
-            ? sicxe::relocateAndLoad(linked, loadAddress, m_info.memory.address_space_size)
+            ? sicxe::relocateAndLoad(linked, relocateInLinker ? 0 : loadAddress, m_info.memory.address_space_size)
             : sicxe::LoadResult{};
         m_instructionExecutor.execute(std::make_unique<architecture::events::ProgramLinked>(
-            sicxe::linkReportJson(linked, loaded, objectTexts, loadAddress)));
+            sicxe::linkReportJson(linked, loaded, objectTexts, loadAddress, relocateInLinker)));
 
         std::string problems;
         for (const auto* diagnostics : {&linked.diagnostics, &loaded.diagnostics}) {

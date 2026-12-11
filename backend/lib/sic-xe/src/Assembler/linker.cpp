@@ -45,7 +45,7 @@ struct Placed {
 
 }  // namespace
 
-LinkResult link(std::vector<LinkInput> inputs) {
+LinkResult link(std::vector<LinkInput> inputs, const LinkOptions& options) {
   LinkResult out;
   auto error = [&](const std::string& file, int line, std::string message) {
     out.diagnostics.push_back({file, {Severity::Error, std::max(line, 1), 0, std::move(message), 1}});
@@ -73,10 +73,20 @@ LinkResult link(std::vector<LinkInput> inputs) {
   }
   if (several && firstEntryFile.empty()) error(inputs[0].file, 1, "no ENTRY in the linked files");
 
+  // With a load address the linker relocates: every address below is already absolute. A
+  // load address of 0 changes nothing, so it keeps the relative form (and its M records).
+  const bool absolute = options.relocate && options.loadAddress != 0;
+  const std::size_t origin = absolute ? options.loadAddress : 0;
+  if (absolute && !several)  // several files already report START != 0 above
+    for (const LinkInput& in : inputs)
+      for (const ControlSection& section : in.object.sections)
+        if (section.start != 0)
+          error(in.file, section.startLine, "an absolute program cannot be relocated; set the load address to 0");
+
   // ---- pass 1: place the sections, build the ESTAB ---------------------------------
   std::vector<Placed> placed;
   std::map<std::string, Symbol> estab;
-  std::size_t base = 0;
+  std::size_t base = origin;
   auto define = [&](const std::string& name, std::size_t address, bool absolute, const LinkInput& in, int line) {
     auto [it, inserted] = estab.emplace(upper(name), Symbol{address, absolute, in.file, std::max(line, 1)});
     if (inserted) return;
@@ -113,11 +123,11 @@ LinkResult link(std::vector<LinkInput> inputs) {
   ControlSection linked;
   const ControlSection& entry = *placed[0].section;
   linked.name = placed[0].name;
-  linked.start = entry.start;
-  linked.length = base;
+  linked.start = absolute ? origin : entry.start;
+  linked.length = base - origin;
   linked.entry = entry.entry;
   linked.startLine = entry.startLine;
-  if (entry.transfer) linked.transfer = *entry.transfer;  // the entry section sits at 0
+  if (entry.transfer) linked.transfer = origin + *entry.transfer;  // the entry section sits at the load address with relocate, else at 0
 
   // The byte at `address` of the linked text, or null past the emitted code.
   auto byteAt = [&](std::size_t address) -> std::uint8_t* {
@@ -186,7 +196,7 @@ LinkResult link(std::vector<LinkInput> inputs) {
       for (unsigned i = 0; i < size; ++i) *bytes[i] = static_cast<std::uint8_t>(raw >> (8 * (size - 1 - i)));
       if (net != 0 && net != 1) {
         error(p.input->file, mods[first].line, "relocation of this field is not 0 or 1 (net " + std::to_string(net) + ")");
-      } else if (net == 1) {
+      } else if (net == 1 && !absolute) {
         linked.mods.push_back({fieldAddress, halfBytes, '+', linked.name, mods[first].line});
       }
       first = last;

@@ -53,6 +53,55 @@ function symbolTable(events) {
   return new Map(assembled[0].details.symbols.map((symbol) => [symbol.name, symbol.value]));
 }
 
+/**
+ * Loads the linker tour with `command`, steps it to HALT and checks the values its header states.
+ * Both link variants must give the same ones. Returns the ProgramLinked event.
+ */
+async function runLinkerTour(ctx, command) {
+  const { client, response } = await openDefaultProject(ctx, 'linker', command);
+  try {
+    assert.ok(response.result, `the link failed: ${JSON.stringify(response.error)}`);
+    const linked = response.result.events.find((event) => event.type === 'ProgramLinked');
+    assert.ok(linked, 'one ProgramLinked event');
+    assert.deepEqual(linked.details.estab.filter((row) => row.symbol === '').map((row) => row.section),
+      ['PROG', 'DADOS', 'TABELA', 'MAXIMO'], 'the ENTRY file first, then the order given; dados.asm has two sections');
+
+    const memory = new Map();
+    const apply = (events) => events.filter((event) => event.type === 'MemoryWrite').forEach((event) => {
+      event.value.forEach((byte, i) => memory.set(event.address + i, byte));
+    });
+    apply(response.result.events);
+    const symbols = symbolTable(response.result.events);
+
+    const executed = [];
+    let steps = 0;
+    while (!executed.includes('HALT') && steps < 50) {
+      const step = await client.command('step');
+      assert.ok(step.result, `step failed: ${JSON.stringify(step.error)}`);
+      steps += 1;
+      apply(step.result);
+      step.result.filter((event) => event.type === 'InstructionExecuted')
+        .forEach((event) => executed.push(event.instruction?.mnemonic));
+    }
+    // DOBRA, then MAXIMO in maximo.asm (JGT skips LDA M), then N * K into TRIPLO.
+    assert.deepEqual(executed, ['LDA', 'ADD', 'STA', 'JSUB', 'LDA', 'COMP', 'JGT', 'STA', 'RSUB',
+      'LDA', 'MUL', 'STA', 'HALT']);
+
+    const word = (name) => {
+      assert.ok(symbols.has(name), `symbol ${name} in the symbol table`);
+      return [0, 1, 2].map((i) => memory.get(symbols.get(name) + i));
+    };
+    assert.deepEqual(word('N'), [0x00, 0x00, 0x0a], 'N = 10');
+    assert.deepEqual(word('MAIOR'), [0x00, 0x00, 0x0a], 'MAIOR = 10');
+    assert.deepEqual(word('TRIPLO'), [0x00, 0x00, 0x1e], 'TRIPLO = 30');
+    assert.deepEqual(word('ENDMAIOR'), [0x00, 0x10, 0x20], 'ENDMAIOR = the loaded address of MAIOR, 0x001020');
+    assert.deepEqual(word('DISTANC'), [0x00, 0x00, 0x06], 'DISTANC = MAIOR - N = 6, no relocation');
+    return linked;
+  } finally {
+    client.close();
+  }
+}
+
 export default function defaultSources(ctx) {
   describe('default project files of the frontend', () => {
     it('macro.asm expands, assembles and runs to HALT with N = 10, MAIOR = 10, TRIPLO = 30, NC = 10, VALN = 10', async () => {
@@ -127,48 +176,19 @@ export default function defaultSources(ctx) {
     });
 
     it('the linker tour links at 1000 and runs to HALT with the values its header states', async () => {
-      const { client, response } = await openDefaultProject(ctx, 'linker',
-        'load @1000 %linker/prog.asm %linker/dados.asm %linker/maximo.asm');
-      try {
-        assert.ok(response.result, `the link failed: ${JSON.stringify(response.error)}`);
-        const linked = response.result.events.find((event) => event.type === 'ProgramLinked');
-        assert.ok(linked, 'one ProgramLinked event');
-        assert.deepEqual(linked.details.estab.filter((row) => row.symbol === '').map((row) => row.section),
-          ['PROG', 'DADOS', 'TABELA', 'MAXIMO'], 'the ENTRY file first, then the order given; dados.asm has two sections');
+      const linked = await runLinkerTour(ctx, 'load @1000 %linker/prog.asm %linker/dados.asm %linker/maximo.asm');
+      assert.equal(linked.details.mode, 'linker');
+      assert.ok(linked.details.out.text.split('\n').some((line) => line.startsWith('M')), 'the linker leaves M records');
+      assert.ok(linked.details.trace.some((step) => step.pass === 'load'), 'the loader relocates');
+    });
 
-        const memory = new Map();
-        const apply = (events) => events.filter((event) => event.type === 'MemoryWrite').forEach((event) => {
-          event.value.forEach((byte, i) => memory.set(event.address + i, byte));
-        });
-        apply(response.result.events);
-        const symbols = symbolTable(response.result.events);
-
-        const executed = [];
-        let steps = 0;
-        while (!executed.includes('HALT') && steps < 50) {
-          const step = await client.command('step');
-          assert.ok(step.result, `step failed: ${JSON.stringify(step.error)}`);
-          steps += 1;
-          apply(step.result);
-          step.result.filter((event) => event.type === 'InstructionExecuted')
-            .forEach((event) => executed.push(event.instruction?.mnemonic));
-        }
-        // DOBRA, then MAXIMO in maximo.asm (JGT skips LDA M), then N * K into TRIPLO.
-        assert.deepEqual(executed, ['LDA', 'ADD', 'STA', 'JSUB', 'LDA', 'COMP', 'JGT', 'STA', 'RSUB',
-          'LDA', 'MUL', 'STA', 'HALT']);
-
-        const word = (name) => {
-          assert.ok(symbols.has(name), `symbol ${name} in the symbol table`);
-          return [0, 1, 2].map((i) => memory.get(symbols.get(name) + i));
-        };
-        assert.deepEqual(word('N'), [0x00, 0x00, 0x0a], 'N = 10');
-        assert.deepEqual(word('MAIOR'), [0x00, 0x00, 0x0a], 'MAIOR = 10');
-        assert.deepEqual(word('TRIPLO'), [0x00, 0x00, 0x1e], 'TRIPLO = 30');
-        assert.deepEqual(word('ENDMAIOR'), [0x00, 0x10, 0x20], 'ENDMAIOR = the loaded address of MAIOR, 0x001020');
-        assert.deepEqual(word('DISTANC'), [0x00, 0x00, 0x06], 'DISTANC = MAIOR - N = 6, no relocation');
-      } finally {
-        client.close();
-      }
+    it('the linker tour links as linker-relocator at 1000 and gives the same results', async () => {
+      const linked = await runLinkerTour(ctx, 'load @1000 relocate %linker/prog.asm %linker/dados.asm %linker/maximo.asm');
+      assert.equal(linked.details.mode, 'linker-relocator');
+      const lines = linked.details.out.text.split('\n');
+      assert.ok(!lines.some((line) => line.startsWith('M')), 'no M records');
+      assert.ok(lines.find((line) => line.startsWith('H')).includes('001000'), 'H starts at 001000');
+      assert.ok(!linked.details.trace.some((step) => step.pass === 'load'), 'the absolute loader moves nothing');
     });
 
     it('each linker tour file gets no diagnostic from the language server', async () => {
