@@ -128,4 +128,19 @@ describe("EditorPage clock tool", () => {
         await user.click(button("Pause"));
         await waitFor(() => expect(screen.getByText(/^Ticks sent: [1-9]/)).toBeTruthy(), { timeout: 3000 });
     });
+
+    it("keeps ticking while the CPU is idle, and the handler runs once the interrupt is taken", async () => {
+        const user = await openPage();
+        let woken = false;
+        fake.step.mockImplementation(async () => (woken
+            ? [{ type: "InterruptTaken", class: 4, icode: 1, from: 3, to: 0x200 }, instruction(), { type: "ProgramHalted" }]
+            : [{ type: "CpuIdle" }]));
+        fake.interrupt.mockImplementation(async () => { woken = true; return { pending: 0x200, events: [] }; });
+        await runWithClock(user, "1000");
+        await user.click(button("Continue"));
+
+        await waitFor(() => expect(fake.interrupt).toHaveBeenCalledWith(0x20));
+        await waitFor(() => expect(button("Continue")).toBeTruthy());       // the handler ran and the program halted
+        expect(fake.step.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
 });

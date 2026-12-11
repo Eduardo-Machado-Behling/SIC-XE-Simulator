@@ -292,6 +292,36 @@ describe("createRunLoop", () => {
     });
 });
 
+describe("createRunLoop beforeBatch while the CPU is idle", () => {
+    it("is still called on every polling frame, so a Clock can wake the CPU", async () => {
+        const times: number[] = [];
+        const frames = new Map<number, (now: number) => void>();
+        let nextId = 1;
+        const loop = createRunLoop({
+            step: () => Promise.resolve([{ type: "CpuIdle" } as ExecutionEvent]),
+            speed: () => 1,
+            apply: () => {},
+            onStop: () => {},
+            beforeBatch: (now) => times.push(now),
+            frame: (callback) => { const id = nextId++; frames.set(id, callback); return id; },
+            cancelFrame: (id) => frames.delete(id),
+        });
+        const frame = async (now: number) => {
+            const due = [...frames.values()];
+            frames.clear();
+            due.forEach((callback) => callback(now));
+            for (let tick = 0; tick < 20; tick += 1) await Promise.resolve();
+        };
+        loop.start();
+        await frame(0);
+        await frame(1000);            // the first poll answers CpuIdle: the loop idles from here on
+        await frame(1016);
+        await frame(1032);
+        expect(times).toEqual([0, 1000, 1016, 1032]);
+        expect(loop.running).toBe(true);
+    });
+});
+
 describe("createRunLoop beforeBatch", () => {
     it("is called with the frame time on every frame of a run, and never when not running", () => {
         const times: number[] = [];
