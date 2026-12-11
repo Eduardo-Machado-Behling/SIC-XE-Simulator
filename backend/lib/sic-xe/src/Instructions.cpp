@@ -377,6 +377,13 @@ bool RdInstruction::execute(ExecutionContext& context, ValueOperand operand) con
     context.devices->consumed.push_back({context.devices->executed, bytes.back()});
     context.devices->input.pop_front();
     context.registers.write("A", bytes);
+    // Channel F means "F1 has unread input": once the queue is empty there is nothing to signal.
+    if (context.devices->input.empty()) {
+        const auto pend = Word::from_bytes(context.registers.read("PEND")).as_unsigned();
+        const auto cleared = pend & ~interrupts::pend_io(0xF);
+        if (cleared != pend)
+            context.registers.write("PEND", Word(cleared).to_bytes());
+    }
     return true;
 }
 

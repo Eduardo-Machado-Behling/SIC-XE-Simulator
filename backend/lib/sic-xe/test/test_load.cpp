@@ -1278,6 +1278,42 @@ TEST(single_step_takes_only_the_entry) {
   CHECK(preview != nullptr && (*preview)["address"] == 0x200 && (*preview)["preview"] == true);
 }
 
+// ---------------------------------------------------------------------------
+// Channel F means "device F1 has unread input": an RD that empties the queue clears its PEND bit.
+static const char* READ_F1 = "P START 0\n RD IN\n RD IN\n HALT\nIN BYTE X'F1'\n END P\n";
+
+TEST(rd_that_empties_the_f1_queue_clears_channel_f) {
+  Machine m; std::string s = READ_F1; m.arch.load_file(s);
+  m.arch.provide_input({'A'});
+  m.arch.raise_io(0xF1);
+  m.arch.raise_io(0x10);                                        // another channel: not F1's business
+  CHECK(Word::from_bytes(m.registerAccessor.read("PEND")).as_unsigned() == (0x800000u | 0x200u));
+  CHECK(m.arch.step(1) == 1);                                   // the RD takes the last byte
+  CHECK(Word::from_bytes(m.registerAccessor.read("PEND")).as_unsigned() == 0x200u);
+}
+
+TEST(rd_that_leaves_input_keeps_channel_f) {
+  Machine m; std::string s = READ_F1; m.arch.load_file(s);
+  m.arch.provide_input({'A', 'B'});
+  m.arch.raise_io(0xF1);
+  m.arch.step(1);                                               // one byte is left
+  CHECK(Word::from_bytes(m.registerAccessor.read("PEND")).as_unsigned() == 0x800000u);
+  m.arch.step(1);
+  CHECK(Word::from_bytes(m.registerAccessor.read("PEND")).as_unsigned() == 0u);
+}
+
+TEST(step_back_over_the_rd_that_cleared_channel_f_sets_it_again) {
+  Machine m; std::string s = READ_F1; m.arch.load_file(s);
+  m.arch.provide_input({'A'});
+  m.arch.raise_io(0xF1);
+  const std::size_t floor = m.events.cursor();
+  m.arch.step(1);
+  bool ok = false;
+  stepBack(m, floor, ok);
+  CHECK(ok);
+  CHECK(Word::from_bytes(m.registerAccessor.read("PEND")).as_unsigned() == 0x800000u);
+}
+
 int main(int argc, char** argv) {
   if (argc > 2) {
     std::fprintf(stderr, "Usage: %s [test_case]\n", argv[0]);

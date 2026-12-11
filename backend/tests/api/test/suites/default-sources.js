@@ -279,5 +279,40 @@ export default function defaultSources(ctx) {
         client.close();
       }
     });
+    // `interrupt F1` makes the handler wait in RD; the line typed then must not cause a second, empty
+    // interrupt once the handler returns: channel F means "F1 has unread input".
+    it('interrupts.asm: a line typed while the handler waits in RD is taken once', async () => {
+      const { sessionId, projectId } = await sessionWithProject(ctx.api, {
+        name: 'Interrupts',
+        architecture: 'SIC-XE',
+        files: { 'interrupts.asm': DEFAULT_INTERRUPTS_SOURCE },
+      });
+      const client = await openSimulator(ctx.server.wsUrl);
+      try {
+        await client.command(`load $${sessionId}/${projectId}`);
+        await client.command('load %interrupts.asm');
+        const events = [];
+        const run = async (command) => {
+          const response = await client.command(command);
+          assert.ok(response.result, `${command}: ${JSON.stringify(response.error)}`);
+          const list = Array.isArray(response.result) ? response.result : response.result.events;
+          events.push(...list);
+          return list;
+        };
+        await run('step 90');
+        await run('interrupt F1');
+        const waiting = await run('step 60');
+        assert.equal(waiting.filter((event) => event.type === 'InputRequested').length, 1, 'the handler waits for the line');
+        await run('input OK');
+        await run('step 2000');
+        const classes = events.filter((event) => event.type === 'InterruptTaken').map((event) => event.class);
+        assert.deepEqual(classes, [1, 4, 3], 'one I/O interrupt, however the line arrived');
+        const text = events.filter((event) => event.type === 'DeviceWrite' && event.device === 5)
+          .map((event) => String.fromCharCode(event.byte)).join('');
+        assert.equal(text, '[SVC 3]\nOK\n[TIMER]\n');
+      } finally {
+        client.close();
+      }
+    });
   });
 }
