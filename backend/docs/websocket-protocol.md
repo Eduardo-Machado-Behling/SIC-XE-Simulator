@@ -267,6 +267,10 @@ uses a `null` id.
   attached`, `device <DD> is not attached`, `device <DD> is a clock and has no value to set`,
   and `device takes: attach <dd> latch|clock, detach <dd>, set <dd> <hh>` for anything
   malformed. `load` and `clear` detach every device; `reset` keeps them.
+- `poke <hex address> <hex bytes>` writes bytes into memory (the PPU tool loads its data presets
+  this way): an address of 1 to 6 hex digits, then 1 to 8192 bytes as an even number of hex
+  digits. The result is the events of the write (`MemoryWrite`). Errors: `poke takes an address
+  and an even number of hex digits` for anything malformed, `poke goes past the end of memory`.
 - `reset` resets registers and returns PC to the loaded program's entry point.
 - `clear` clears memory and assembler metadata, resets non-PC registers to
   zero, and returns PC to the loaded program's start address. Memory and

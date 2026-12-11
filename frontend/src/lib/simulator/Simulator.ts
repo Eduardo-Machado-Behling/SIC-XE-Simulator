@@ -27,6 +27,10 @@ export class Simulator {
     public async device(args: string): Promise<unknown> {
         return this.transport!.device(args);
     }
+    /** Writes bytes into memory (`poke`), answering the MemoryWrite events. */
+    public async poke(address: number, bytes: number[]): Promise<ExecutionEvent[]> {
+        return this.transport!.poke(address, bytes);
+    }
     /** Raises the I/O interrupt of device `device`. */
     public async interrupt(device: number): Promise<void> {
         return this.transport!.interrupt(device);

@@ -33,6 +33,7 @@ import wsLinker from './suites/ws-linker.js';
 import wsLiterals from './suites/ws-literals.js';
 import wsStep from './suites/ws-step.js';
 import wsDevices from './suites/ws-devices.js';
+import wsPoke from './suites/ws-poke.js';
 
 const ctx = { server: null, api: null };
 
@@ -81,6 +82,7 @@ wsLinker(ctx);
 wsLiterals(ctx);
 wsStep(ctx);
 wsDevices(ctx);
+wsPoke(ctx);
 defaultSources(ctx);
 
 describe('coverage of the OpenAPI document', () => {

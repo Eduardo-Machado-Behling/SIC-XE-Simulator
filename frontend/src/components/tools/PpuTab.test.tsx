@@ -27,7 +27,7 @@ describe("PpuTab", () => {
     it("shows the NES hardware preset and the palettes with their master indices", () => {
         const memory = new Map<number, number>([[NES_HARDWARE.palettes + 5, 0x2a]]);
         setup(memory);
-        expect((screen.getByRole("combobox", { name: "Preset" }) as HTMLInputElement).value).toBe("NES");
+        expect((screen.getByRole("combobox", { name: "Hardware preset" }) as HTMLInputElement).value).toBe("NES");
         const palettes = screen.getByRole("group", { name: "Palettes" });
         expect(within(palettes).getAllByTestId("swatch")).toHaveLength(32);
         const swatch = within(palettes).getAllByTestId("swatch")[5];
@@ -46,7 +46,7 @@ describe("PpuTab", () => {
     it("applies a hardware preset: choosing NES puts the NES hardware back", async () => {
         const custom = { ...NES_HARDWARE, patterns: 0x90000 };
         const { onChange, user } = setup(new Map(), tool({ hardware: custom, presetName: "mine" }));
-        await user.click(screen.getByRole("combobox", { name: "Preset" }));
+        await user.click(screen.getByRole("combobox", { name: "Hardware preset" }));
         await user.click(screen.getByRole("option", { name: "NES" }));
         expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ hardware: NES_HARDWARE, presetName: "NES" }));
     });
@@ -62,5 +62,33 @@ describe("PpuTab", () => {
         await user.type(field, "81000");
         expect(screen.getByRole("alert").textContent).toMatch(/overlap/i);
         expect(onChange).not.toHaveBeenCalledWith(expect.objectContaining({ hardware: expect.objectContaining({ patterns: 0x81000 }) }));
+    });
+
+    it("captures the pattern and palette memory into the working data", async () => {
+        const memory = new Map<number, number>([[NES_HARDWARE.patterns, 0x81], [NES_HARDWARE.palettes, 0x0f]]);
+        const { onChange, user } = setup(memory);
+        await user.click(screen.getByRole("button", { name: "Capture from memory" }));
+        const data = onChange.mock.calls.at(-1)?.[0].data;
+        expect(data.patterns[0]).toBe(0x81);
+        expect(data.palettes[0]).toBe(0x0f);
+    });
+
+    it("marks the data to load at Run, and edits a tile into the working data", async () => {
+        const { onChange, user } = setup();
+        await user.click(screen.getByRole("checkbox", { name: "Load at Run" }));
+        expect(onChange.mock.calls.at(-1)?.[0].data.loadAtRun).toBe(true);
+        await user.click(screen.getByRole("radio", { name: "Colour 2" }));
+        await user.click(screen.getByRole("button", { name: "Pixel 7,0" }));
+        expect(onChange.mock.calls.at(-1)?.[0].data.patterns[8]).toBe(0b00000001);
+    });
+
+    it("has its own data presets, none built in, and saves the working data under a name", async () => {
+        const { user } = setup();
+        const field = screen.getByRole("combobox", { name: "Data preset" });
+        await user.click(field);
+        expect(within(screen.getByRole("listbox")).queryAllByRole("option")).toHaveLength(0);
+        await user.type(field, "tiles");
+        await user.click(screen.getByRole("option", { name: "Save as preset “tiles”" }));
+        expect(localStorage.getItem("sicxe.presets.ppu-data.p1")).toContain("tiles");
     });
 });

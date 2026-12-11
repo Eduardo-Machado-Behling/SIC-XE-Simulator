@@ -14,6 +14,7 @@ import { newToolId, readTools, writeTools } from "@/lib/tools/storage";
 import { registerBuiltinTools } from "@/lib/tools/builtin";
 import { toolDefinition, toolDefinitions, toolTabLabel, type ToolInstance } from "@/lib/tools/registry";
 import { useToolDevices } from "@/lib/tools/useToolDevices";
+import { readPpuData } from "@/lib/ppu/data";
 import { eventsTouchPpu, readHardware, type PpuHardware } from "@/lib/ppu/hardware";
 import { ScreenView } from "@/components/ScreenView";
 
@@ -971,6 +972,12 @@ export default function EditorPage({ projectId }: PageProps) {
             consoleHandleRef.current?.writeEvents(steps);
             consoleHandleRef.current?.log(t("term.loaded", { file: startFile }), "success");
             programLoaded();
+            // A data preset marked "load at Run" is written into memory before anything runs.
+            const loadData = ppuConfig && ppuHardware ? readPpuData(ppuConfig.data) : null;
+            if (loadData?.loadAtRun && ppuHardware) {
+                applyExecutionEvents(await simulator.poke(ppuHardware.patterns, loadData.patterns), false);
+                applyExecutionEvents(await simulator.poke(ppuHardware.palettes, loadData.palettes), false);
+            }
         } catch (error) {
             // The previous program's symbols no longer describe what is loaded.
             setSymbols(null);
@@ -988,7 +995,7 @@ export default function EditorPage({ projectId }: PageProps) {
             reportCommandError(error);
             console.error("Run failed:", error);
         }
-    }, [activeFile, applyExecutionEvents, executionSourceFile, files, folders, languageClient, linkSet, loadAddress, project, projectId, programLoaded, relocateInLinker, reportCommandError, simulator, stopRun, t]);
+    }, [activeFile, applyExecutionEvents, executionSourceFile, files, folders, languageClient, linkSet, loadAddress, project, ppuConfig, ppuHardware, projectId, programLoaded, relocateInLinker, reportCommandError, simulator, stopRun, t]);
 
     // After a step or a reset, open the file the next instruction is in (a linked program
     // spans files). MASMAPRG.ASM of the Run's own file stays open when execution is there.

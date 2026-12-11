@@ -1,5 +1,6 @@
 #include "Simulator.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <optional>
 #include <sstream>
@@ -207,6 +208,37 @@ nlohmann::json Simulator::device(const std::string& args) {
     for (const auto& attached : arch->attached_devices())
         devices.push_back({{"device", attached.device}, {"kind", attached.kind}, {"value", attached.value}});
     return {{"devices", devices}};
+}
+
+EventBatch Simulator::poke(const std::string& args) {
+    IArchitecture* arch = m_architectureManager.get();
+    if (!arch)
+        throw std::runtime_error("No architecture is loaded");
+
+    const std::string usage = "poke takes an address and an even number of hex digits";
+    std::istringstream stream(args);
+    std::string address, digits, extra;
+    stream >> address >> digits;
+    const bool isHex = [](const std::string& text) {
+        return !text.empty() && std::all_of(text.begin(), text.end(),
+                                            [](unsigned char c) { return std::isxdigit(c) != 0; });
+    }(address) && !digits.empty() && std::all_of(digits.begin(), digits.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
+    if (!isHex || (stream >> extra) || address.size() > 6 || digits.size() % 2 != 0 || digits.size() > 2 * 8192)
+        throw std::runtime_error(usage);
+
+    const std::size_t start = std::stoul(address, nullptr, 16);
+    std::vector<byte_t> bytes;
+    for (std::size_t i = 0; i < digits.size(); i += 2)
+        bytes.push_back(static_cast<byte_t>(std::stoul(digits.substr(i, 2), nullptr, 16)));
+    if (start + bytes.size() > arch->info().memory.address_space_size)
+        throw std::runtime_error("poke goes past the end of memory");
+
+    const std::size_t from = m_eventManager.size();
+    m_memoryAccessor.write(start, bytes);
+    // TODO: when Step Back exists, move its floor past this write (m_stepBackFloor), so a
+    // data preset poked after Run cannot be undone into the program's old memory.
+    const std::size_t to = m_eventManager.size();
+    return {from, to, m_eventManager.events_since(from)};
 }
 
 EventBatch Simulator::input(const std::string& text) {

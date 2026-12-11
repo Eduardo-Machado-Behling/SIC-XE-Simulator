@@ -272,6 +272,11 @@ export class WebTransport implements SimulatorTransport {
         return this.send<unknown>(`device ${args}`);
     }
 
+    async poke(address: number, bytes: number[]): Promise<ExecutionEvent[]> {
+        const hex = bytes.map((byte) => byte.toString(16).toUpperCase().padStart(2, "0")).join("");
+        return normalizeExecutionEvents(await this.send<unknown>(`poke ${address.toString(16).toUpperCase()} ${hex}`));
+    }
+
     async interrupt(device: number): Promise<void> {
         await this.send<unknown>(`interrupt ${device.toString(16).toUpperCase().padStart(2, "0")}`);
     }

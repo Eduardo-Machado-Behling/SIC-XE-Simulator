@@ -53,6 +53,10 @@ public:
     // "). Answers {"devices": [{"device", "kind", "value"}]}, the attached list after the command.
     nlohmann::json device(const std::string& args);
 
+    // `poke <hex address> <hex bytes>` (the text after "poke "): writes the bytes into memory with
+    // MemoryWrite events. The PPU tool uses it to load a data preset.
+    EventBatch poke(const std::string& args);
+
     std::size_t event_count() const noexcept;
     EventBatch event_batch(std::size_t from) const;
 

@@ -21,6 +21,8 @@ export type PresetSelectProps<T> = {
     /** The config as it is now: what "Save as" stores. */
     current: T;
     onApply: (preset: Preset<T>) => void;
+    /** The accessible name when a page holds several selectors; defaults to "Preset". */
+    label?: string;
 };
 
 type Option<T> =
@@ -30,7 +32,7 @@ type Option<T> =
 
 // A dropdown of presets with the globe (project / every project) and delete controls of the
 // spec; typing a new name offers to save the current config under it.
-export function PresetSelect<T>({ kind, projectId, builtins, value, modified, current, onApply }: PresetSelectProps<T>) {
+export function PresetSelect<T>({ kind, projectId, builtins, value, modified, current, onApply, label: customLabel }: PresetSelectProps<T>) {
     const t = useT();
     const baseId = useId();
     const [open, setOpen] = useState(false);
@@ -98,6 +100,7 @@ export function PresetSelect<T>({ kind, projectId, builtins, value, modified, cu
         }
     };
 
+    const name = customLabel ?? t("preset.label");
     const display = value ? (modified ? `${value} *` : value) : "";
     const label = (option: Option<T>) =>
         option.type === "preset" ? option.preset.name
@@ -109,7 +112,7 @@ export function PresetSelect<T>({ kind, projectId, builtins, value, modified, cu
             <input
                 type="text"
                 role="combobox"
-                aria-label={t("preset.label")}
+                aria-label={name}
                 aria-expanded={open}
                 aria-controls={`${baseId}-list`}
                 aria-autocomplete="list"
@@ -130,7 +133,7 @@ export function PresetSelect<T>({ kind, projectId, builtins, value, modified, cu
                 <ul
                     id={`${baseId}-list`}
                     role="listbox"
-                    aria-label={t("preset.label")}
+                    aria-label={name}
                     className="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded border border-zinc-700 bg-zinc-900 py-1 shadow-xl"
                 >
                     {options.map((option, index) => (

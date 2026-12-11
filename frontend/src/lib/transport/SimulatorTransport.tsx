@@ -17,6 +17,8 @@ export interface SimulatorTransport {
     input(text: string): Promise<ExecutionEvent[]>;
     /** `device attach <dd> latch|clock`, `detach <dd>` or `set <dd> <hh>` (the text after "device "). */
     device(args: string): Promise<unknown>;
+    /** `poke <address> <bytes>`: writes bytes into memory; answers the MemoryWrite events. */
+    poke(address: number, bytes: number[]): Promise<ExecutionEvent[]>;
     /** `interrupt <dd>`: raises the I/O interrupt of a device. */
     interrupt(device: number): Promise<void>;
     reset(): Promise<ExecutionEvent[]>;

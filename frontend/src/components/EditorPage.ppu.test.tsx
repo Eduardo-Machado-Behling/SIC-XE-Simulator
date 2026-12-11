@@ -4,12 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import EditorPage from "@/components/EditorPage";
 import type { ArchitectureInfo } from "@/lib/simulator/ArchitectureInfo";
+import { NES_HARDWARE } from "@/lib/ppu/hardware";
 import { registerBuiltinTools } from "@/lib/tools/builtin";
 import { __resetToolsForTests } from "@/lib/tools/registry";
 
 const fake = vi.hoisted(() => ({
     loadProject: vi.fn(), setFile: vi.fn(), loadFile: vi.fn(), loadFiles: vi.fn(), step: vi.fn(),
-    reset: vi.fn(), resolve: vi.fn(), device: vi.fn(), interrupt: vi.fn(),
+    reset: vi.fn(), resolve: vi.fn(), device: vi.fn(), interrupt: vi.fn(), poke: vi.fn(),
 }));
 const FILES = vi.hoisted(() => ({ "main.asm": "PROG    START 0\n        RSUB\n        END\n" }));
 
@@ -116,5 +117,42 @@ describe("EditorPage Screen and PPU tool", () => {
         await screen.findByPlaceholderText("Add a tool…");
         const item = screen.getAllByText("PPU").find((element) => element.closest("[cmdk-item]"))!;
         expect(item.closest("[aria-disabled=true]")).toBeTruthy();
+    });
+
+    it("pokes a data preset marked load-at-Run after every successful Run: patterns first, then palettes", async () => {
+        localStorage.setItem("sicxe.tools.demo", JSON.stringify([{
+            id: "tool-ppu-1", kind: "ppu",
+            config: { hardware: NES_HARDWARE, presetName: "NES", data: { patterns: Array(4096).fill(1), palettes: Array(32).fill(2), loadAtRun: true } },
+        }]));
+        fake.poke.mockResolvedValue([]);
+        const user = userEvent.setup();
+        render(<EditorPage projectId="demo" />);
+        await screen.findByRole("button", { name: "Run" });
+        expect(fake.poke).not.toHaveBeenCalled();   // editing and opening never touch memory
+
+        const order: string[] = [];
+        fake.poke.mockImplementation(async (address: number) => { order.push(`poke ${address.toString(16)}`); return []; });
+        fake.loadFile.mockImplementation(async () => { order.push("load"); return []; });
+        await user.click(screen.getByRole("button", { name: "Run" }));
+        await waitFor(() => expect(fake.poke).toHaveBeenCalledTimes(2));
+        expect(order).toEqual(["load", "poke 82000", "poke 81000"]);
+        expect(fake.poke.mock.calls[0][1]).toHaveLength(4096);
+        expect(fake.poke.mock.calls[1][1]).toHaveLength(32);
+
+        await user.click(screen.getByRole("button", { name: "Run" }));
+        await waitFor(() => expect(fake.poke).toHaveBeenCalledTimes(4));
+    });
+
+    it("pokes nothing when the data is not marked load-at-Run", async () => {
+        localStorage.setItem("sicxe.tools.demo", JSON.stringify([{
+            id: "tool-ppu-1", kind: "ppu",
+            config: { hardware: NES_HARDWARE, presetName: "NES", data: { patterns: Array(4096).fill(1), palettes: Array(32).fill(2), loadAtRun: false } },
+        }]));
+        const user = userEvent.setup();
+        render(<EditorPage projectId="demo" />);
+        await screen.findByRole("button", { name: "Run" });
+        await user.click(screen.getByRole("button", { name: "Run" }));
+        await waitFor(() => expect(fake.loadFile).toHaveBeenCalled());
+        expect(fake.poke).not.toHaveBeenCalled();
     });
 });
