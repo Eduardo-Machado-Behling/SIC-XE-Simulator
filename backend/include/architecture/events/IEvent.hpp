@@ -5,6 +5,8 @@
 
 namespace architecture::events {
 
+struct BatchSummary;
+
 struct IEvent {
     virtual ~IEvent();
 
@@ -17,6 +19,10 @@ struct IEvent {
     // Virtual calls rather than dynamic_cast: the DLL creates these objects.
     virtual bool starts_instruction() const noexcept { return false; }
     virtual bool ends_instruction() const noexcept { return false; }
+
+    // A lean batch tells a client the final values, not each event: an event adds what it changed or, for
+    // the ones a client acts on, itself. The default adds nothing (reads, decodes, fetches).
+    virtual void summarize(BatchSummary&) const {}
 };
 
 } // namespace architecture::events

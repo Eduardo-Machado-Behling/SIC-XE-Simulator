@@ -1,4 +1,5 @@
 #include "architecture/events/MemoryWrite.hpp"
+#include "architecture/events/BatchSummary.hpp"
 
 #include <cstddef>
 #include <utility>
@@ -26,6 +27,11 @@ void MemoryWrite::restore(EventState& state) {
 nlohmann::json MemoryWrite::serialize() const {
     return {{"type", "MemoryWrite"}, {"address", address},
             {"value", value}, {"old_value", old_value}};
+}
+
+void MemoryWrite::summarize(BatchSummary& summary) const {
+    for (std::size_t i = 0; i < value.size(); ++i)
+        summary.memory[address + i] = value[i];
 }
 
 } // namespace architecture::events

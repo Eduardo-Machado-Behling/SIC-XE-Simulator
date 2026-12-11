@@ -33,6 +33,12 @@ public:
     // retained event starts from that one.
     nlohmann::json events_since(std::size_t index = 0) const;
 
+    // The lean form of the events from `index` on (see BatchSummary).
+    nlohmann::json summarize_since(std::size_t index) const;
+
+    // How many completed instructions Step Back can undo from here, never reaching below `floor`.
+    std::size_t undoable(std::size_t floor) const;
+
     std::size_t size() const noexcept;        // the next global position of the log
     std::size_t cursor() const noexcept;      // the global position in the active path
     std::size_t retained() const noexcept;    // events the log holds in memory

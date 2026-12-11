@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ExecutionEvent } from "@/lib/simulator/ExecutionEvent";
 import { createRunLoop, stopReasonOf, type StopReason } from "@/lib/simulator/runLoop";
-import { AUTO_PAUSE_AFTER, MAX_BATCH, type Speed } from "@/lib/simulator/speed";
+import { AUTO_PAUSE_AFTER, MAX_BATCH, MAX_BATCH_LEAN, type Speed } from "@/lib/simulator/speed";
 
 const executed = (): ExecutionEvent => ({ type: "InstructionExecuted", instruction: null });
 const halted = (): ExecutionEvent => ({ type: "ProgramHalted" });
@@ -21,12 +21,14 @@ function harness(options: { speed?: Speed; autoStep?: (count: number) => Executi
     const frames = new Map<number, (now: number) => void>();
     const pending: { count: number; resolve: (events: ExecutionEvent[]) => void; reject: (error: unknown) => void }[] = [];
     const requests: number[] = [];
+    const leans: boolean[] = [];
     const applied: ExecutionEvent[][] = [];
     const stops: { reason: StopReason; error?: unknown }[] = [];
 
     const loop = createRunLoop({
-        step: (count) => {
+        step: (count, lean) => {
             requests.push(count);
+            leans.push(lean);
             if (options.autoStep) return Promise.resolve(options.autoStep(count));
             return new Promise<ExecutionEvent[]>((resolve, reject) => pending.push({ count, resolve, reject }));
         },
@@ -52,6 +54,7 @@ function harness(options: { speed?: Speed; autoStep?: (count: number) => Executi
     return {
         loop,
         requests,
+        leans,
         applied,
         stops,
         setSpeed: (next: Speed) => { speed = next; },
@@ -203,8 +206,8 @@ describe("createRunLoop", () => {
         }
         await h.settle();
         expect(h.stops).toEqual([{ reason: "limit", error: undefined }]);
-        expect(h.requests.every((count) => count === MAX_BATCH)).toBe(true);
-        expect(h.requests).toHaveLength(AUTO_PAUSE_AFTER / MAX_BATCH);
+        expect(h.requests.every((count) => count === MAX_BATCH_LEAN)).toBe(true);
+        expect(h.requests).toHaveLength(AUTO_PAUSE_AFTER / MAX_BATCH_LEAN);
     });
 
     it("stops with error when a step rejects", async () => {
@@ -342,5 +345,51 @@ describe("createRunLoop with interrupts", () => {
         await h.settle();
         h.frame(0);
         expect(h.requests).toHaveLength(2);               // 0 ms owed at 100/s: nothing to send
+    });
+});
+
+describe("createRunLoop with lean batches", () => {
+    const summary = (executed: number): ExecutionEvent => ({ type: "BatchSummary", executed, undoable: 100 });
+
+    it("asks for lean batches above 60 instructions a second and full ones below", async () => {
+        const slow = harness({ speed: 60 });
+        slow.begin();
+        slow.frame(1000);
+        expect(slow.leans).toEqual([false]);
+
+        const fast = harness({ speed: 61 });
+        fast.begin();
+        fast.frame(1000);
+        expect(fast.leans).toEqual([true]);
+    });
+
+    it("takes up to 20,000 instructions a frame at MAX in lean mode, 1,000 in a full batch", () => {
+        const max = harness({ speed: "max" });
+        max.begin();
+        expect(max.requests).toEqual([MAX_BATCH_LEAN]);
+        const full = harness({ speed: 50 });
+        full.begin();
+        full.frame(100000);
+        expect(full.requests).toEqual([MAX_BATCH]);
+    });
+
+    it("counts the instructions a summary reports as progress and toward the limit", async () => {
+        const h = harness({ speed: "max", autoStep: () => [summary(20_000)] });
+        h.begin();
+        for (let frames = 0; h.loop.running && frames < 200; frames += 1) {
+            await h.settle();
+            h.frame();
+        }
+        await h.settle();
+        expect(h.stops).toEqual([{ reason: "limit", error: undefined }]);
+        expect(h.requests).toHaveLength(AUTO_PAUSE_AFTER / MAX_BATCH_LEAN);
+    });
+
+    it("does not take a summary of no instructions for a halted program that says nothing", async () => {
+        const h = harness({ speed: "max" });
+        h.begin();
+        h.pending[0].resolve([summary(0)]);
+        await h.settle();
+        expect(h.stops).toEqual([{ reason: "halted", error: undefined }]);
     });
 });

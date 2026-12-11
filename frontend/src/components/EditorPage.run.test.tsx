@@ -16,6 +16,7 @@ const fake = vi.hoisted(() => ({
     step: vi.fn(),
     input: vi.fn(),
     stepBack: vi.fn(),
+    undoLimit: vi.fn(),
     reset: vi.fn(),
     clear: vi.fn(),
     resolve: vi.fn(),
@@ -182,7 +183,8 @@ describe("EditorPage Continue and Pause", () => {
         fake.step.mockReturnValueOnce(response.promise);
         await user.click(button("Continue"));
         await waitFor(() => expect(fake.step).toHaveBeenCalledTimes(1));
-        expect(fake.step.mock.calls[0][0]).toBe(1000);
+        // MAX asks for lean batches, 20,000 instructions a frame.
+        expect(fake.step.mock.calls[0].slice(0, 2)).toEqual([20_000, true]);
 
         await user.click(button("Pause"));
         const resolved = fake.resolve.mock.calls.length;
@@ -489,5 +491,87 @@ describe("EditorPage Step Back", () => {
         await user.click(stepBackButton());
         await waitFor(() => expect(term.logs.some((log) => log.level === "error" && /nothing to step back/.test(log.text))).toBe(true));
         expect(stepBackButton().disabled).toBe(false);
+    });
+});
+
+describe("EditorPage lean batches and the undo limit", () => {
+    beforeEach(() => {
+        term.logs = [];
+        term.written = [];
+        term.events = [];
+        term.props = {};
+        fake.loadProject.mockResolvedValue({
+            project: { id: "demo", name: "Demo", architecture: "SIC/XE", files: { "main.asm": "FIRST START 1000" } },
+            arch: ARCH,
+        });
+        fake.setFile.mockResolvedValue(undefined);
+        fake.loadFile.mockResolvedValue([]);
+        fake.reset.mockResolvedValue([]);
+        fake.step.mockResolvedValue([]);
+        fake.undoLimit.mockResolvedValue(2);
+        vi.spyOn(console, "log").mockImplementation(() => {});
+        vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        for (const fn of Object.values(fake)) fn.mockReset();
+    });
+
+    const stepBackButton = () => screen.getByRole("button", { name: "Step back" }) as HTMLButtonElement;
+
+    it("asks for full batches at a slow speed and lean ones above 60 instructions a second", async () => {
+        const user = await openPage();
+        await run(user);
+        await user.click(button("10"));
+        fake.step.mockResolvedValueOnce([...instruction(3), halted()]);
+        await user.click(button("Continue"));
+        await waitFor(() => expect(fake.step).toHaveBeenCalledTimes(1));
+        expect(fake.step.mock.calls[0][1]).toBe(false);
+        await waitFor(() => expect(button("Continue")).toBeTruthy());
+
+        await user.click(button("5000"));
+        fake.step.mockResolvedValueOnce([...instruction(3), halted()]);
+        await user.click(button("Continue"));
+        await waitFor(() => expect(fake.step).toHaveBeenCalledTimes(2));
+        expect(fake.step.mock.calls[1][1]).toBe(true);
+    });
+
+    it("takes the Step Back depth from a lean summary", async () => {
+        fake.undoLimit.mockResolvedValue(100);
+        const user = await openPage();
+        await run(user);
+        expect(stepBackButton().disabled).toBe(true);
+        await user.click(button("MAX"));
+        fake.step.mockResolvedValueOnce([pcWrite(9), { type: "BatchSummary", executed: 500, undoable: 40 }, halted()]);
+        await user.click(button("Continue"));
+        await waitFor(() => expect(term.logs.map((log) => log.text)).toContain("Program halted (HALT)"));
+        await waitFor(() => expect(stepBackButton().disabled).toBe(false));
+    });
+
+    it("never offers more step backs than the backend keeps", async () => {
+        const user = await openPage();   // the limit is 2
+        await run(user);
+        fake.step.mockResolvedValue(instruction(3));
+        for (let i = 0; i < 4; i += 1) await user.click(button("Step"));
+        await waitFor(() => expect(stepBackButton().disabled).toBe(false));
+
+        fake.stepBack.mockResolvedValue(stepBackEvents());
+        await user.click(stepBackButton());
+        await waitFor(() => expect(fake.stepBack).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(stepBackButton().disabled).toBe(false));
+        await user.click(stepBackButton());
+        await waitFor(() => expect(fake.stepBack).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(stepBackButton().disabled).toBe(true));   // 4 steps, but only 2 undoable
+    });
+
+    it("has no step back at all when the limit is 0", async () => {
+        fake.undoLimit.mockResolvedValue(0);
+        const user = await openPage();
+        await run(user);
+        fake.step.mockResolvedValue(instruction(3));
+        await user.click(button("Step"));
+        await waitFor(() => expect(fake.step).toHaveBeenCalledTimes(1));
+        expect(stepBackButton().disabled).toBe(true);
     });
 });

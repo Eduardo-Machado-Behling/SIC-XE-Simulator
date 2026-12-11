@@ -52,6 +52,11 @@ public:
 
     EventBatch step(std::size_t count = 1);
 
+    // The same batch in its lean form (see BatchSummary), with how many instructions Step Back can undo.
+    nlohmann::json step_lean(std::size_t count);
+    // The lean form of what changed since `from`: attached to the error of a failed lean batch.
+    nlohmann::json lean_since(std::size_t from) const;
+
     // Gives the program a line for device F1: the characters as Latin-1 bytes, then X'00'.
     EventBatch input(const std::string& text);
 

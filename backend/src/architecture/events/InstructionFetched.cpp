@@ -1,4 +1,5 @@
 #include "architecture/events/InstructionFetched.hpp"
+#include "architecture/events/BatchSummary.hpp"
 
 #include <utility>
 
@@ -31,6 +32,11 @@ nlohmann::json InstructionFetched::serialize() const {
     if (preview)
         event["preview"] = true;
     return event;
+}
+
+void InstructionFetched::summarize(BatchSummary& summary) const {
+    if (preview)
+        summary.preview = serialize();   // the last one wins
 }
 
 } // namespace architecture::events

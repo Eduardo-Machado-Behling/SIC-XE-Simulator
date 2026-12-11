@@ -35,6 +35,7 @@ import wsStepBack from './suites/ws-step-back.js';
 import wsBreakpoints from './suites/ws-breakpoints.js';
 import wsInterrupts from './suites/ws-interrupts.js';
 import wsUndoLimit from './suites/ws-undo-limit.js';
+import wsLean from './suites/ws-lean.js';
 
 const ctx = { server: null, api: null };
 
@@ -85,6 +86,7 @@ wsStepBack(ctx);
 wsBreakpoints(ctx);
 wsInterrupts(ctx);
 wsUndoLimit();
+wsLean(ctx);
 defaultSources(ctx);
 
 describe('coverage of the OpenAPI document', () => {

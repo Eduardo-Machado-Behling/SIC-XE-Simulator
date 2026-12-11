@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
     macroReportFromEvents,
     normalizeExecutionEvent,
+    expandLeanResult,
     normalizeExecutionEvents,
     symbolsFromEvents,
 } from "@/lib/simulator/ExecutionEvent";
@@ -153,5 +154,47 @@ describe("InterruptTaken and CpuIdle events", () => {
         expect(() => normalizeExecutionEvent({ type: "InterruptTaken", class: 1, icode: 256, from: 0, to: 0 })).toThrow(TypeError);
         expect(() => normalizeExecutionEvent({ type: "InterruptTaken", class: 1, icode: 0, from: -1, to: 0 })).toThrow(TypeError);
         expect(() => normalizeExecutionEvent({ type: "InterruptTaken", class: 1, icode: 0, from: 0 })).toThrow(TypeError);
+    });
+});
+
+describe("expandLeanResult", () => {
+    const lean = {
+        lean: true,
+        executed: 3,
+        registers: { A: [0, 0, 7], PC: [0, 0, 9] },
+        memory: [[16, [0, 0, 7, 0]], [64, [1]]],
+        events: [
+            { type: "DeviceWrite", device: 5, byte: 65 },
+            { type: "InstructionFetched", address: 9, value: [0, 0, 0, 0], preview: true },
+        ],
+        undoable: 3,
+    };
+
+    it("turns the summary into the register and memory writes an ordinary batch would apply", () => {
+        const events = expandLeanResult(lean);
+        expect(events.filter((event) => event.type === "RegisterWrite")).toEqual([
+            { type: "RegisterWrite", name: "A", bytes: [0, 0, 7], value: 7 },
+            { type: "RegisterWrite", name: "PC", bytes: [0, 0, 9], value: 9 },
+        ]);
+        expect(events.filter((event) => event.type === "MemoryWrite")).toEqual([
+            { type: "MemoryWrite", address: 16, bytes: [0, 0, 7, 0], value: 0x000700 },
+            { type: "MemoryWrite", address: 64, bytes: [1], value: 1 },
+        ]);
+    });
+
+    it("follows the writes with the listed events and ends with one BatchSummary", () => {
+        const events = expandLeanResult(lean);
+        expect(events.map((event) => event.type)).toEqual([
+            "RegisterWrite", "RegisterWrite", "MemoryWrite", "MemoryWrite", "DeviceWrite", "InstructionFetched", "BatchSummary",
+        ]);
+        expect(events.at(-1)).toEqual({ type: "BatchSummary", executed: 3, undoable: 3 });
+    });
+
+    it("refuses what is not a lean summary", () => {
+        expect(() => expandLeanResult({ ...lean, lean: false })).toThrow(TypeError);
+        expect(() => expandLeanResult({ ...lean, registers: [] })).toThrow(TypeError);
+        expect(() => expandLeanResult({ ...lean, memory: [[1]] })).toThrow(TypeError);
+        expect(() => expandLeanResult({ ...lean, executed: -1 })).toThrow(TypeError);
+        expect(() => expandLeanResult(null)).toThrow(TypeError);
     });
 });

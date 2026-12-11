@@ -4,7 +4,10 @@ import {
     AUTO_PAUSE_AFTER,
     DEFAULT_SPEED,
     MAX_BATCH,
+    MAX_BATCH_LEAN,
     MAX_POSITION,
+    isLean,
+    maxBatch,
     SPEED_PRESETS,
     parseSpeed,
     positionToSpeed,
@@ -104,5 +107,30 @@ describe("stepsDue", () => {
 
     it("adds the carry of the earlier frames", () => {
         expect(stepsDue(100, 16, 0.6).count).toBe(2);
+    });
+});
+
+describe("lean mode", () => {
+    it("is for speeds above 60 instructions a second, and MAX", () => {
+        expect(isLean(1)).toBe(false);
+        expect(isLean(60)).toBe(false);
+        expect(isLean(61)).toBe(true);
+        expect(isLean(10000)).toBe(true);
+        expect(isLean("max")).toBe(true);
+    });
+
+    it("asks for up to 20,000 instructions a frame, against 1,000 in a full batch", () => {
+        expect(MAX_BATCH_LEAN).toBe(20_000);
+        expect(maxBatch(100)).toBe(20_000);
+        expect(maxBatch(30)).toBe(1000);
+        expect(maxBatch("max")).toBe(20_000);
+        expect(maxBatch(5000)).toBe(20_000);
+    });
+
+    it("lets stepsDue take the larger cap", () => {
+        expect(stepsDue("max", 16, 0, MAX_BATCH_LEAN).count).toBe(20_000);
+        expect(stepsDue(10000, 5000, 0, MAX_BATCH_LEAN).count).toBe(20_000);
+        expect(stepsDue(10000, 1000, 0, MAX_BATCH_LEAN).count).toBe(10_000);
+        expect(stepsDue(10000, 5000, 0).count).toBe(1000);     // the cap defaults to a full batch
     });
 });

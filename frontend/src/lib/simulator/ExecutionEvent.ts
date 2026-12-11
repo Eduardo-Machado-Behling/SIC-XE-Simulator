@@ -16,6 +16,7 @@ export type ExecutionEvent =
     | DeviceWriteEvent
     | StepBackEvent
     | BreakpointHitEvent
+    | BatchSummaryEvent
     | InterruptTakenEvent
     | CpuIdleEvent;
 
@@ -144,6 +145,16 @@ export interface CpuIdleEvent {
     type: "CpuIdle";
 }
 
+/**
+ * What a lean batch adds to the events it stands for: how many instructions it ran, and how many Step Back
+ * can still undo (the backend trims its history to that).
+ */
+export interface BatchSummaryEvent {
+    type: "BatchSummary";
+    executed: number;
+    undoable: number;
+}
+
 export interface InstructionExecutedEvent {
     type: "InstructionExecuted";
     instruction: InstructionDescription | null;
@@ -154,8 +165,9 @@ export interface RegisterWriteEvent {
     name: string;
     bytes: number[];
     value: number;
-    old_bytes: number[];
-    old_value: number;
+    /** What the register held before: absent in the writes a lean batch stands for. */
+    old_bytes?: number[];
+    old_value?: number;
 }
 
 export interface RegisterReadEvent {
@@ -170,8 +182,8 @@ export interface MemoryWriteEvent {
     address: number;
     bytes: number[];
     value: number;
-    old_bytes: number[];
-    old_value: number;
+    old_bytes?: number[];
+    old_value?: number;
 }
 
 export interface MemoryReadEvent {
@@ -674,4 +686,38 @@ export function linkReportFromEvents(events: ExecutionEvent[]): LinkReport | nul
 export function macroReportForFile(events: ExecutionEvent[], file: string): MacroReport | null {
     const reports = events.flatMap((event) => (event.type === "MacrosExpanded" ? [event.details] : []));
     return reports.find((report) => report.source === file) ?? reports.at(-1) ?? null;
+}
+
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0;
+
+/**
+ * Turns the answer of `step <n> lean` into the events an ordinary batch would have brought: a register
+ * write for each register that changed, a memory write for each range, the events the backend listed,
+ * and one BatchSummary. The writes have no old values: nothing the client does with a run needs them.
+ */
+export function expandLeanResult(raw: unknown): ExecutionEvent[] {
+    if (raw === null || typeof raw !== "object") throw new TypeError("Invalid lean batch");
+    const lean = raw as Record<string, unknown>;
+    if (lean.lean !== true || !isCount(lean.executed)) throw new TypeError("Invalid lean batch");
+    const registers = lean.registers;
+    if (registers === null || typeof registers !== "object" || Array.isArray(registers)) {
+        throw new TypeError("Invalid registers in a lean batch");
+    }
+    if (!Array.isArray(lean.memory) || !Array.isArray(lean.events)) throw new TypeError("Invalid lean batch");
+
+    const events: ExecutionEvent[] = [];
+    for (const [name, value] of Object.entries(registers)) {
+        const bytes = byteArray(value, name);
+        events.push({ type: "RegisterWrite", name, bytes, value: bytesToNumber(bytes) });
+    }
+    for (const range of lean.memory) {
+        if (!Array.isArray(range) || range.length !== 2 || !isCount(range[0])) {
+            throw new TypeError("Invalid memory range in a lean batch");
+        }
+        const bytes = byteArray(range[1], "memory");
+        events.push({ type: "MemoryWrite", address: range[0], bytes, value: bytesToNumber(bytes) });
+    }
+    events.push(...normalizeExecutionEvents(lean.events));
+    events.push({ type: "BatchSummary", executed: lean.executed, undoable: isCount(lean.undoable) ? lean.undoable : 0 });
+    return events;
 }

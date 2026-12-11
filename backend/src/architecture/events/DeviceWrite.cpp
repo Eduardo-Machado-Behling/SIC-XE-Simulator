@@ -1,4 +1,5 @@
 #include "architecture/events/DeviceWrite.hpp"
+#include "architecture/events/BatchSummary.hpp"
 
 namespace architecture::events {
 
@@ -12,6 +13,10 @@ void DeviceWrite::restore(EventState&) {}
 
 nlohmann::json DeviceWrite::serialize() const {
     return {{"type", "DeviceWrite"}, {"device", device}, {"byte", byte}};
+}
+
+void DeviceWrite::summarize(BatchSummary& summary) const {
+    summary.events.push_back(serialize());
 }
 
 } // namespace architecture::events

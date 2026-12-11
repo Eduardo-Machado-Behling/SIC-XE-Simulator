@@ -108,18 +108,19 @@ export function eventLines(
                 : [];
         case "RegisterWrite":
             return [{
-                text: `${event.name.padEnd(3)}  0x${hex(event.old_value)} → 0x${hex(event.value)}`,
+                text: `${event.name.padEnd(3)}  ${event.old_value === undefined ? "" : `0x${hex(event.old_value)} → `}0x${hex(event.value)}`,
                 level: "info",
             }];
         case "MemoryWrite":
             return [{
-                text: `MEM[0x${hex(event.address, 5)}]  ${bytesText(event.old_bytes)} → ${bytesText(event.bytes)}`,
+                text: `MEM[0x${hex(event.address, 5)}]  ${event.old_bytes ? `${bytesText(event.old_bytes)} → ` : ""}${bytesText(event.bytes)}`,
                 level: "info",
             }];
         case "MemoryCleared":
             return [{ text: "Memory cleared", level: "warning" }];
         case "ProgramCleared":
             return [{ text: "Assembly state cleared", level: "warning" }];
+        case "BatchSummary":
         case "InstructionDecoded":
         case "RegisterRead":
         case "MemoryRead":

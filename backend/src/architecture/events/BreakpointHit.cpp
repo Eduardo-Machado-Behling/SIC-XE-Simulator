@@ -1,4 +1,5 @@
 #include "architecture/events/BreakpointHit.hpp"
+#include "architecture/events/BatchSummary.hpp"
 
 namespace architecture::events {
 
@@ -12,6 +13,10 @@ void BreakpointHit::restore(EventState&) {}
 
 nlohmann::json BreakpointHit::serialize() const {
     return {{"type", "BreakpointHit"}, {"address", address}};
+}
+
+void BreakpointHit::summarize(BatchSummary& summary) const {
+    summary.events.push_back(serialize());
 }
 
 } // namespace architecture::events

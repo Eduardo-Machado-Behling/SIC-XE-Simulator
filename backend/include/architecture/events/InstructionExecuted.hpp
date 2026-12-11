@@ -14,6 +14,7 @@ public:
     void commit(EventState& state) override;
     void restore(EventState& state) override;
     nlohmann::json serialize() const override;
+    void summarize(BatchSummary& summary) const override;
 
 private:
     const InstructionDescription* instruction;

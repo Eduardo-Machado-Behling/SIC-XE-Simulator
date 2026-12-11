@@ -1,4 +1,5 @@
 #include "architecture/events/EventManager.hpp"
+#include "architecture/events/BatchSummary.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -145,6 +146,24 @@ nlohmann::json EventManager::events_since(std::size_t index) const {
         result.push_back(m_history[i]->serialize());
     }
     return result;
+}
+
+nlohmann::json EventManager::summarize_since(std::size_t index) const {
+    if (index > size()) {
+        throw std::out_of_range("Event history cursor is out of range");
+    }
+
+    BatchSummary summary;
+    for (std::size_t i = std::max(index, m_historyBase) - m_historyBase; i < m_history.size(); ++i)
+        m_history[i]->summarize(summary);
+    return summary.to_json();
+}
+
+std::size_t EventManager::undoable(std::size_t floor) const {
+    floor = std::max(floor, m_orderBase);
+    const auto first = std::lower_bound(m_instructionStarts.begin(), m_instructionStarts.end(), floor);
+    const std::size_t count = static_cast<std::size_t>(m_instructionStarts.end() - first);
+    return std::min(count, m_undoLimit);
 }
 
 std::size_t EventManager::size() const noexcept { return m_historyBase + m_history.size(); }

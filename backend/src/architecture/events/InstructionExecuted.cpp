@@ -1,4 +1,5 @@
 #include "architecture/events/InstructionExecuted.hpp"
+#include "architecture/events/BatchSummary.hpp"
 
 namespace architecture::events {
 
@@ -29,6 +30,10 @@ nlohmann::json InstructionExecuted::serialize() const {
             {"flags", static_cast<std::uint8_t>(instruction->flags)}
         }}
     };
+}
+
+void InstructionExecuted::summarize(BatchSummary& summary) const {
+    ++summary.executed;
 }
 
 } // namespace architecture::events

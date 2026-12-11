@@ -175,6 +175,29 @@ EventBatch Simulator::step_back() {
     return finish(from);
 }
 
+nlohmann::json Simulator::step_lean(std::size_t count) {
+    IArchitecture* arch = m_architectureManager.get();
+
+    if (!arch) {
+        throw std::runtime_error("No architecture is loaded");
+    }
+
+    const std::size_t from = m_eventManager.size();
+    arch->step(count);
+    arch->consume_events(); // Drain legacy notifications during migration.
+
+    nlohmann::json answer = m_eventManager.summarize_since(from);
+    m_eventManager.trim();
+    answer["undoable"] = m_eventManager.undoable(m_stepBackFloor);
+    return answer;
+}
+
+nlohmann::json Simulator::lean_since(std::size_t from) const {
+    nlohmann::json answer = m_eventManager.summarize_since(from > m_eventManager.size() ? 0 : from);
+    answer["undoable"] = m_eventManager.undoable(m_stepBackFloor);
+    return answer;
+}
+
 std::size_t Simulator::event_count() const noexcept {
     return m_eventManager.size();
 }

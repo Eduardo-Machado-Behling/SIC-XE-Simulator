@@ -1,4 +1,5 @@
 #include "architecture/events/InputRequested.hpp"
+#include "architecture/events/BatchSummary.hpp"
 
 namespace architecture::events {
 
@@ -12,6 +13,10 @@ void InputRequested::restore(EventState&) {}
 
 nlohmann::json InputRequested::serialize() const {
     return {{"type", "InputRequested"}, {"device", device}};
+}
+
+void InputRequested::summarize(BatchSummary& summary) const {
+    summary.events.push_back(serialize());
 }
 
 } // namespace architecture::events
