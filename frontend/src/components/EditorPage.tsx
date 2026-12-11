@@ -282,7 +282,10 @@ export default function EditorPage({ projectId }: PageProps) {
     // Instructions per interval-timer millisecond (CPU tab, Interrupts section).
     const [timerBase, setTimerBase] = useState(DEFAULT_TIMER_BASE);
     // Instructions executed since the last load, reset or clear: how far Step Back can go.
-    const [stepBackDepth, setStepBackDepth] = useState(0);    const speedRef = useRef<Speed>(DEFAULT_SPEED);
+    const [stepBackDepth, setStepBackDepth] = useState(0);
+    // How many instructions the backend lets Step Back undo (SICXE_UNDO_LIMIT); unknown until it answers.
+    const undoLimitRef = useRef(Infinity);
+    const speedRef = useRef<Speed>(DEFAULT_SPEED);
     useEffect(() => {
         speedRef.current = speed;
     }, [speed]);
@@ -351,7 +354,7 @@ export default function EditorPage({ projectId }: PageProps) {
     const applyExecutionEvents = useCallback((events: ExecutionEvent[], animateInstruction = true, running = false) => {
         simulator.resolve(events, setMemory, setRegisters);
         if (ppuHardwareRef.current && eventsTouchPpu(events, ppuHardwareRef.current)) setPpuRevision((revision) => revision + 1);
-        setStepBackDepth((depth) => nextStepBackDepth(depth, events));
+        setStepBackDepth((depth) => nextStepBackDepth(depth, events, undoLimitRef.current));
         if (events.some((event) => event.type === "ProgramAssembled" || event.type === "ProgramCleared")) {
             setSymbols(symbolsFromEvents(events));
             setLiterals(literalsFromEvents(events));
@@ -488,6 +491,11 @@ export default function EditorPage({ projectId }: PageProps) {
                 const projectToLoad = { ...storedProject, files: projectFiles };
                 const sessionId = await syncProjectToSession(projectToLoad);
                 const data = await simulator.loadProject(sessionId, storedProject.id);
+                try {
+                    undoLimitRef.current = await simulator.undoLimit();
+                } catch {
+                    undoLimitRef.current = Infinity;   // no limit is known: the backend refuses a step back it cannot do
+                }
 
                 if (cancelled) {
                     return;
@@ -1109,7 +1117,7 @@ export default function EditorPage({ projectId }: PageProps) {
     const continueRun = useCallback(() => {
         if (!runLoopRef.current) {
             runLoopRef.current = createRunLoop({
-                step: (count) => simulator.step(count),
+                step: (count, lean) => simulator.step(count, lean),
                 speed: () => speedRef.current,
                 apply: (events) => runHandlersRef.current.apply(events),
                 onStop: (reason, error) => runHandlersRef.current.onStop(reason, error),

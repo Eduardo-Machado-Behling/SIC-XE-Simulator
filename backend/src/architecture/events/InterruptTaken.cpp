@@ -1,4 +1,5 @@
 #include "architecture/events/InterruptTaken.hpp"
+#include "architecture/events/BatchSummary.hpp"
 
 namespace architecture::events {
 
@@ -13,6 +14,10 @@ void InterruptTaken::restore(EventState&) {}
 
 nlohmann::json InterruptTaken::serialize() const {
     return {{"type", "InterruptTaken"}, {"class", interruptClass}, {"icode", icode}, {"from", from}, {"to", to}};
+}
+
+void InterruptTaken::summarize(BatchSummary& summary) const {
+    summary.events.push_back(serialize());
 }
 
 } // namespace architecture::events

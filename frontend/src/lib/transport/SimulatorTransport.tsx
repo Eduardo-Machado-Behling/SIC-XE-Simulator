@@ -13,7 +13,9 @@ export interface SimulatorTransport {
     disconnect(): void;
 
     /** Runs `count` instructions (one when omitted); stops early at HALT or an RD that waits for input. */
-    step(count?: number): Promise<ExecutionEvent[]>;
+    step(count?: number, lean?: boolean): Promise<ExecutionEvent[]>;
+    /** How many completed instructions the backend lets Step Back undo (SICXE_UNDO_LIMIT). */
+    undoLimit(): Promise<number>;
     /** Gives the program one line for device F1 (an empty line is allowed). */
     input(text: string): Promise<ExecutionEvent[]>;
     /** `device attach <dd> latch|clock`, `detach <dd>` or `set <dd> <hh>` (the text after "device "). */

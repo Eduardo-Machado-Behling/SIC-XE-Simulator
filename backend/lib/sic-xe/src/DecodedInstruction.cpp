@@ -152,31 +152,36 @@ DecodedInstruction::DecodedInstruction(RegisterAccessor& regs,
     }
 
     m_format_advance = format_length(m_format);
-    const std::size_t instruction_size = std::min<std::size_t>(m_format_advance, raw.size());
-    const std::vector<byte_t> instruction_bytes(raw.begin(), raw.begin() + instruction_size);
-    const nlohmann::json details = {
-        {"address", instruction_address},
-        {"instruction_bytes", instruction_bytes},
-        {"fetched_bytes", raw},
-        {"format", static_cast<std::uint8_t>(m_format)},
-        {"length", m_format_advance},
-        {"displacement", displacement},
-        {"target_address", target_address},
-        {"flags", {{"n", m_flags.n}, {"i", m_flags.i}, {"x", m_flags.x},
-                    {"b", m_flags.b}, {"p", m_flags.p}, {"e", m_flags.e}}},
-        {"instruction", {
-            {"id", this->description->id},
-            {"mnemonic", this->description->mnemonic},
-            {"opcode", this->description->opcode},
-            {"formats", static_cast<std::uint8_t>(this->description->formats)},
-            {"operand_type", static_cast<std::uint8_t>(this->description->operand_type)},
-            {"instruction_flags", static_cast<std::uint8_t>(this->description->flags)}
-        }},
-        {"operand", serialize_operand(*m_operand)}
-    };
-
-    m_eventExecutor.execute(
-        std::make_unique<architecture::events::InstructionDecoded>(details));
+    // The JSON is built only when the event is serialised: a lean run never asks for it.
+    const InstructionDescription& info = *this->description;
+    m_eventExecutor.execute(std::make_unique<architecture::events::InstructionDecoded>(
+        [address = instruction_address, raw = raw, format = m_format, length = m_format_advance, displacement,
+         target_address, flags = m_flags, id = info.id, mnemonic = info.mnemonic, opcode = info.opcode,
+         formats = info.formats, operandType = info.operand_type, instructionFlags = info.flags,
+         operand = *m_operand]() -> nlohmann::json {
+            const std::size_t size = std::min<std::size_t>(length, raw.size());
+            const std::vector<byte_t> instruction_bytes(raw.begin(), raw.begin() + size);
+            return {
+                {"address", address},
+                {"instruction_bytes", instruction_bytes},
+                {"fetched_bytes", raw},
+                {"format", static_cast<std::uint8_t>(format)},
+                {"length", length},
+                {"displacement", displacement},
+                {"target_address", target_address},
+                {"flags", {{"n", flags.n}, {"i", flags.i}, {"x", flags.x},
+                            {"b", flags.b}, {"p", flags.p}, {"e", flags.e}}},
+                {"instruction", {
+                    {"id", id},
+                    {"mnemonic", mnemonic},
+                    {"opcode", opcode},
+                    {"formats", static_cast<std::uint8_t>(formats)},
+                    {"operand_type", static_cast<std::uint8_t>(operandType)},
+                    {"instruction_flags", static_cast<std::uint8_t>(instructionFlags)}
+                }},
+                {"operand", serialize_operand(operand)}
+            };
+        }));
 }
 
 std::uint32_t DecodedInstruction::get_displacement(InstructionFormat format,

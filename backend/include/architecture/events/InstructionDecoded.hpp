@@ -1,12 +1,15 @@
 #pragma once
 
+#include <functional>
+
 #include "architecture/events/IEvent.hpp"
 
 namespace architecture::events {
 
 class InstructionDecoded final : public IEvent {
 public:
-    explicit InstructionDecoded(nlohmann::json details);
+    // `build` makes the details when they are asked for; most runs never ask.
+    explicit InstructionDecoded(std::function<nlohmann::json()> build);
 
     bool mutates() const noexcept override;
     void commit(EventState& state) override;
@@ -14,7 +17,7 @@ public:
     nlohmann::json serialize() const override;
 
 private:
-    nlohmann::json details;
+    std::function<nlohmann::json()> build;
 };
 
 } // namespace architecture::events

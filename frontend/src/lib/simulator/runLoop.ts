@@ -1,5 +1,5 @@
 import type { ExecutionEvent } from "@/lib/simulator/ExecutionEvent";
-import { AUTO_PAUSE_AFTER, stepsDue, type Speed } from "@/lib/simulator/speed";
+import { AUTO_PAUSE_AFTER, isLean, maxBatch, stepsDue, type Speed } from "@/lib/simulator/speed";
 
 /**
  * Why a run stopped. "input" is a program waiting for a line on device F1; "breakpoint" is the
@@ -16,8 +16,8 @@ export function stopReasonOf(events: ExecutionEvent[]): "halted" | "input" | "br
 }
 
 export interface RunLoopDeps {
-    /** Runs `count` instructions on the simulator. */
-    step: (count: number) => Promise<ExecutionEvent[]>;
+    /** Runs `count` instructions on the simulator; `lean` asks for the summary form of the batch. */
+    step: (count: number, lean: boolean) => Promise<ExecutionEvent[]>;
     /** The speed, read every frame, so a change applies from the next frame. */
     speed: () => Speed;
     /** Called with the frame time on every frame of a run, before that frame's batch (the Clock tool). */
@@ -97,10 +97,16 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
             return;
         }
 
-        const ran = events.filter((event) => event.type === "InstructionExecuted").length;
+        // A lean batch has no InstructionExecuted events: its summary says how many ran.
+        const ran = events.reduce(
+            (total, event) => total + (event.type === "InstructionExecuted" ? 1 : event.type === "BatchSummary" ? event.executed : 0),
+            0,
+        );
         const interrupted = events.some((event) => event.type === "InterruptTaken");
-        executedTotal += ran;
-        if (events.some((event) => event.type === "CpuIdle")) idling = true;
+        // The auto-pause is for a program that spins: an interrupt or an idle CPU shows it is waiting on devices, so the count starts again.
+        const idled = events.some((event) => event.type === "CpuIdle");
+        executedTotal = interrupted || idled ? 0 : executedTotal + ran;
+        if (idled) idling = true;
         else if (ran > 0 || interrupted) idling = false;
         const reason = stopReasonOf(events);
         if (reason) {
@@ -127,12 +133,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         finish("error", error);
     };
 
-    const send = (count: number) => {
+    const send = (count: number, lean: boolean) => {
         inFlight = true;
         const sent = generation;
         let request: Promise<ExecutionEvent[]>;
         try {
-            request = deps.step(count);
+            request = deps.step(count, lean);
         } catch (error) {
             request = Promise.reject(error);
         }
@@ -150,14 +156,16 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         const elapsed = lastFrame === null ? 0 : now - lastFrame;
         lastFrame = now;
 
+        const speed = deps.speed();
+        const lean = isLean(speed);
         if (idling) {
             // Waiting for a device: ask once per frame, whatever the speed, so a signal wakes it at once.
             carry = 0;
             if (inFlight) schedule();
-            else send(1);
+            else send(1, lean);
             return;
         }
-        const due = stepsDue(deps.speed(), elapsed, carry);
+        const due = stepsDue(speed, elapsed, carry, maxBatch(speed));
 
         if (inFlight) {
             // The time keeps running while a request is out: what it owes is kept for the next.
@@ -170,7 +178,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
             schedule();
             return;
         }
-        send(due.count);
+        send(due.count, lean);
     }
 
     return {

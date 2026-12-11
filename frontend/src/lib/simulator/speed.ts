@@ -16,6 +16,21 @@ export const MAX_POSITION = 101;
 /** The most instructions one request asks for. */
 export const MAX_BATCH = 1000;
 
+/** The most instructions one lean request asks for (see isLean). */
+export const MAX_BATCH_LEAN = 20_000;
+
+/** Above this many instructions a second a continuous run asks for lean batches: the screen cannot show more. */
+const LEAN_ABOVE = 60;
+
+export function isLean(speed: Speed): boolean {
+    return speed === "max" || speed > LEAN_ABOVE;
+}
+
+/** The cap on instructions per request at this speed. */
+export function maxBatch(speed: Speed): number {
+    return isLean(speed) ? MAX_BATCH_LEAN : MAX_BATCH;
+}
+
 /** One Continue pauses by itself after this many instructions. */
 export const AUTO_PAUSE_AFTER = 1_000_000;
 
@@ -48,12 +63,17 @@ export function parseSpeed(text: string, previous: Speed): Speed {
 
 /**
  * The instructions one frame owes: `speed` x `elapsedMs`, plus the `carry` of the earlier frames.
- * The whole part is the count (at most MAX_BATCH) and the fraction is the new carry. MAX always
+ * The whole part is the count (at most `cap`) and the fraction is the new carry. MAX always
  * asks for a full batch.
  */
-export function stepsDue(speed: Speed, elapsedMs: number, carry: number): { count: number; carry: number } {
-    if (speed === "max") return { count: MAX_BATCH, carry: 0 };
+export function stepsDue(
+    speed: Speed,
+    elapsedMs: number,
+    carry: number,
+    cap: number = MAX_BATCH,
+): { count: number; carry: number } {
+    if (speed === "max") return { count: cap, carry: 0 };
     const total = carry + (speed * Math.max(0, elapsedMs)) / 1000;
     const whole = Math.floor(total);
-    return { count: Math.min(MAX_BATCH, whole), carry: total - whole };
+    return { count: Math.min(cap, whole), carry: total - whole };
 }

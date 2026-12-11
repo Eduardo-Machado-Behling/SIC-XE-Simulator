@@ -2,6 +2,13 @@ cmake_minimum_required(VERSION 3.20)
 
 project(cpp_api)
 
+# Optimised by default. With no build type a single-config generator builds with no optimisation at all,
+# and the simulator then runs about twenty times slower. Pass -DCMAKE_BUILD_TYPE=Debug for a debug build.
+get_property(SICXE_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT SICXE_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type (default: RelWithDebInfo)" FORCE)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 

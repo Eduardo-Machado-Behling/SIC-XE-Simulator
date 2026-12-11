@@ -49,3 +49,22 @@ describe("nextStepBackDepth", () => {
         expect(nextStepBackDepth(5, [assembled, executed])).toBe(0);
     });
 });
+
+describe("nextStepBackDepth with the undo limit and lean batches", () => {
+    const summary = (undoable: number): ExecutionEvent => ({ type: "BatchSummary", executed: 500, undoable });
+
+    it("never goes above the limit the backend keeps", () => {
+        expect(nextStepBackDepth(90, [executed, executed, executed], 100)).toBe(93);
+        expect(nextStepBackDepth(99, [executed, executed, executed], 100)).toBe(100);
+        expect(nextStepBackDepth(0, Array(250).fill(executed), 100)).toBe(100);
+    });
+
+    it("is 0 when the limit is 0", () => {
+        expect(nextStepBackDepth(0, [executed], 0)).toBe(0);
+    });
+
+    it("takes what the backend says after a lean batch", () => {
+        expect(nextStepBackDepth(3, [summary(100)], 100)).toBe(100);
+        expect(nextStepBackDepth(50, [summary(7)], 100)).toBe(7);
+    });
+});

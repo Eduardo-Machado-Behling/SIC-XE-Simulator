@@ -26,7 +26,15 @@ public:
         : m_architectureManager("archs")
         , m_eventManager(m_memory, m_registers)
         , m_memoryAccessor(m_memory.getAccessor(m_eventManager))
-        , m_registerAccessor(m_registers.getAccessor(m_eventManager)) {}
+        , m_registerAccessor(m_registers.getAccessor(m_eventManager)) {
+        m_undoLimit = undo_limit_from_environment();
+        m_eventManager.set_undo_limit(m_undoLimit);
+    }
+
+    // SICXE_UNDO_LIMIT: how many completed instructions Step Back can undo. A whole number, default 100;
+    // anything else logs a warning and gives the default. 0 turns Step Back off.
+    static std::size_t undo_limit_from_environment();
+    std::size_t undo_limit() const noexcept { return m_undoLimit; }
 
     const Project& load_project(Project project);
 
@@ -45,6 +53,11 @@ public:
     EventBatch clear();
 
     EventBatch step(std::size_t count = 1);
+
+    // The same batch in its lean form (see BatchSummary), with how many instructions Step Back can undo.
+    nlohmann::json step_lean(std::size_t count);
+    // The lean form of what changed since `from`: attached to the error of a failed lean batch.
+    nlohmann::json lean_since(std::size_t from) const;
 
     // Gives the program a line for device F1: the characters as Latin-1 bytes, then X'00'.
     EventBatch input(const std::string& text);
@@ -75,6 +88,9 @@ public:
     nlohmann::json set_breakpoints(const std::vector<BreakpointSpec>& specs);
 
 private:
+    // The answer to a command that changed the log: the events since `from`, then the log is trimmed to the undo limit.
+    EventBatch finish(std::size_t from);
+    std::size_t m_undoLimit = 100;
     // Step back never undoes events below this event-manager cursor: the load, reset or clear.
     std::size_t m_stepBackFloor = 0;
 

@@ -111,6 +111,11 @@ cmake -B build
 cmake --build build
 ```
 
+By default (no `-DCMAKE_BUILD_TYPE`, single-configuration generators) the build is `RelWithDebInfo`,
+optimised with debug information; pass `-DCMAKE_BUILD_TYPE=Debug` for an unoptimised build. The
+server's `SICXE_UNDO_LIMIT` environment variable (default 100, `0` turns Step Back off) bounds the
+history Step Back keeps; see the [WebSocket protocol](backend/docs/websocket-protocol.md#commands).
+
 The API executable is generated in:
 
 ```text

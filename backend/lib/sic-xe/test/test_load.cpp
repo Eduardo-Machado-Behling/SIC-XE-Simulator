@@ -1,7 +1,9 @@
 // Dependency-free test runner for SICXE::load_file (same pattern as test_assembler.cpp).
 // The project API only accepts JSON, so a source that is not UTF-8 can reach load_file
 // only from here.
+#include <algorithm>
 #include <cstdint>
+#include <map>
 #include <cstdio>
 #include <functional>
 #include <exception>
@@ -1276,6 +1278,189 @@ TEST(single_step_takes_only_the_entry) {
   const nlohmann::json* preview = nullptr;
   for (const auto& event : ev) if (event["type"] == "InstructionFetched") preview = &event;
   CHECK(preview != nullptr && (*preview)["address"] == 0x200 && (*preview)["preview"] == true);
+}
+
+
+// ---------------------------------------------------------------------------
+// The undo limit: the history keeps the last N completed instructions, positions stay global.
+static const char* COUNT_PROGRAM = "PROG START 0\nLOOP ADD #1\n J LOOP\n END PROG\n";
+
+TEST(history_is_bounded_by_the_undo_limit) {
+  Machine m; std::string s = COUNT_PROGRAM; m.arch.load_file(s);
+  m.events.set_undo_limit(100);
+  std::size_t largest = 0;
+  for (int batch = 0; batch < 200; ++batch) {       // 200,000 instructions, over a million events
+    CHECK(m.arch.step(1000) == 1000);
+    m.events.trim();
+    largest = std::max(largest, m.events.retained());
+  }
+  // At most 12 events an instruction (an interrupt-free ADD or J makes about 6), plus the events since the last one.
+  CHECK(largest <= 100 * 12 + 50);
+  CHECK(m.events.size() > 1'000'000);                // positions are global counters, not retained counts
+}
+
+TEST(step_back_stops_at_the_undo_limit) {
+  Machine m; std::string s = COUNT_PROGRAM; m.arch.load_file(s);
+  const std::size_t floor = m.events.cursor();
+  m.events.set_undo_limit(100);
+  m.arch.step(50);
+  m.events.trim();
+  const std::uint32_t a50 = reg(m, "A"), pc50 = reg(m, "PC");
+  m.arch.step(100);                                  // 150 in all
+  m.events.trim();
+  bool ok = false;
+  int undone = 0;
+  for (;;) { stepBack(m, floor, ok); if (!ok) break; ++undone; }
+  CHECK(undone == 100);                              // the 101st fails
+  CHECK(reg(m, "A") == a50 && reg(m, "PC") == pc50); // the state 100 instructions earlier
+}
+
+TEST(undo_limit_zero_disables_step_back) {
+  Machine m; std::string s = COUNT_PROGRAM; m.arch.load_file(s);
+  const std::size_t floor = m.events.cursor();
+  m.events.set_undo_limit(0);
+  m.arch.step(10);
+  m.events.trim();
+  bool ok = true;
+  stepBack(m, floor, ok);
+  CHECK(!ok);
+  CHECK(m.events.retained() <= 12);                  // nothing to undo, so nothing kept
+}
+
+TEST(trimming_keeps_the_events_after_the_cursor_and_the_global_positions) {
+  Machine m; std::string s = COUNT_PROGRAM; m.arch.load_file(s);
+  m.events.set_undo_limit(5);
+  m.arch.step(40);
+  const std::size_t end = m.events.size();
+  m.events.trim();
+  CHECK(m.events.size() == end);                     // the log's end did not move
+  const nlohmann::json all = m.events.events_since(0);
+  CHECK(all.size() == m.events.retained());          // asking for a trimmed position starts at the oldest event kept
+  const std::size_t from = m.events.size();
+  m.arch.step(3);
+  CHECK(m.events.events_since(from).size() > 0);     // a new batch is read from its own position
+}
+
+
+// ---------------------------------------------------------------------------
+// Lean batches: the summary of a batch against a full replay of its events.
+static const char* LEAN_PROGRAM = R"(PROG START 0
+ LDA #5
+LOOP ADD #1
+ STA RES
+ STA RES2
+ COMP #40
+ JLT LOOP
+ LDX #7
+ LDS #0
+ HALT
+RES WORD 0
+RES2 WORD 0
+ END PROG
+)";
+
+// What a client that applies every event of a batch ends up with: the last value of each register that
+// changed, and every memory byte written.
+static void replay(const nlohmann::json& events, std::map<std::string, std::vector<int>>& registers,
+                   std::map<std::string, std::vector<int>>& firsts, std::map<std::uint64_t, int>& memory) {
+  for (const auto& event : events) {
+    if (event["type"] == "RegisterWrite") {
+      const std::string name = event["name"];
+      if (!firsts.count(name)) firsts[name] = event["old_value"].get<std::vector<int>>();
+      registers[name] = event["value"].get<std::vector<int>>();
+    } else if (event["type"] == "MemoryWrite") {
+      const auto bytes = event["value"].get<std::vector<int>>();
+      for (std::size_t i = 0; i < bytes.size(); ++i) memory[event["address"].get<std::uint64_t>() + i] = bytes[i];
+    }
+  }
+}
+
+TEST(lean_summary_equals_a_full_replay) {
+  Machine full; std::string s = LEAN_PROGRAM; full.arch.load_file(s);
+  Machine lean; std::string t = LEAN_PROGRAM; lean.arch.load_file(t);
+  const std::size_t fromFull = full.events.size();
+  const std::size_t fromLean = lean.events.size();
+  const std::size_t ran = lean.arch.step(500);
+  CHECK(full.arch.step(500) == ran);
+
+  std::map<std::string, std::vector<int>> registers, firsts;
+  std::map<std::uint64_t, int> memory;
+  replay(full.events.events_since(fromFull), registers, firsts, memory);
+
+  const nlohmann::json summary = lean.events.summarize_since(fromLean);
+  CHECK(summary["executed"] == ran && ran == 179);
+
+  // The registers: those whose value changed in the batch, with their final value.
+  std::map<std::string, std::vector<int>> changed;
+  for (const auto& [name, value] : registers)
+    if (value != firsts[name]) changed[name] = value;
+  std::map<std::string, std::vector<int>> summarized;
+  for (const auto& [name, value] : summary["registers"].items()) summarized[name] = value.get<std::vector<int>>();
+  CHECK(summarized == changed);
+
+  // The memory: the same bytes, in ranges sorted by address.
+  std::map<std::uint64_t, int> ranges;
+  std::uint64_t last = 0;
+  for (const auto& range : summary["memory"]) {
+    const std::uint64_t address = range[0];
+    CHECK(ranges.empty() || address > last + 1);     // adjacent or overlapping ranges were merged
+    const auto bytes = range[1].get<std::vector<int>>();
+    for (std::size_t i = 0; i < bytes.size(); ++i) ranges[address + i] = bytes[i];
+    last = address + bytes.size() - 1;
+  }
+  CHECK(ranges == memory);
+}
+
+TEST(lean_summary_lists_the_events_the_ui_acts_on_and_the_last_preview) {
+  Machine m;
+  std::string s = "ECHO START 0\nLOOP TD IN\n JEQ LOOP\n RD IN\n COMP #0\n JEQ DONE\n WD OUT\n J LOOP\nDONE HALT\nIN BYTE X'F1'\nOUT BYTE X'05'\n END ECHO\n";
+  m.arch.load_file(s);
+  m.arch.provide_input({'A', 'B', 0x00});
+  const std::size_t from = m.events.size();
+  m.arch.step(1000);
+  const nlohmann::json summary = m.events.summarize_since(from);
+  std::vector<std::string> types;
+  for (const auto& event : summary["events"]) types.push_back(event["type"]);
+  CHECK(std::count(types.begin(), types.end(), "DeviceWrite") == 2);
+  CHECK(std::count(types.begin(), types.end(), "ProgramHalted") == 1);
+  for (const auto& type : types)
+    CHECK(type == "DeviceWrite" || type == "ProgramHalted" || type == "InputRequested" || type == "BreakpointHit" ||
+          type == "InterruptTaken" || type == "CpuIdle" || type == "InstructionFetched");
+  // No preview after HALT, so no preview at all here; a run that goes on has exactly one, and it is last.
+  CHECK(std::count(types.begin(), types.end(), "InstructionFetched") == 0);
+
+  Machine n; std::string t = LEAN_PROGRAM; n.arch.load_file(t);
+  const std::size_t start = n.events.size();
+  n.arch.step(10);
+  const nlohmann::json running = n.events.summarize_since(start);
+  CHECK(running["events"].size() == 1);
+  CHECK(running["events"][0]["type"] == "InstructionFetched" && running["events"][0]["preview"] == true);
+}
+
+TEST(lean_summary_leaves_out_a_register_written_back_to_its_old_value) {
+  Machine m;
+  std::string s = "PROG START 0\n LDA #0\n LDA #7\n LDA #0\n LDX #3\n HALT\n END PROG\n";
+  m.arch.load_file(s);
+  const std::size_t from = m.events.size();
+  m.arch.step(10);
+  const nlohmann::json summary = m.events.summarize_since(from);
+  CHECK(!summary["registers"].contains("A"));        // A went 0, 7, 0
+  CHECK(summary["registers"].contains("X"));
+  CHECK(summary["registers"].contains("PC"));
+}
+
+TEST(undoable_counts_the_instructions_step_back_can_still_undo) {
+  Machine m; std::string s = COUNT_PROGRAM; m.arch.load_file(s);
+  const std::size_t floor = m.events.cursor();
+  m.events.set_undo_limit(100);
+  m.arch.step(30);
+  CHECK(m.events.undoable(floor) == 30);
+  m.arch.step(300);
+  m.events.trim();
+  CHECK(m.events.undoable(floor) == 100);
+  m.events.set_undo_limit(5);
+  m.events.trim();
+  CHECK(m.events.undoable(floor) == 5);
 }
 
 // ---------------------------------------------------------------------------

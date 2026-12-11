@@ -141,9 +141,10 @@ static std::vector<BreakpointSpec> parse_breakpoints(const std::string& text) {
 }
 
 // TODO: this a Jerry-rig, a Jury-rig, a Makeshift solution, a MacGyver, a Quick fix, a Kludge, ...
-enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP, INPUT, BACK, BREAKPOINTS, INTERRUPT, TIMERBASE, DEVICE, POKE };
+enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP, INPUT, BACK, BREAKPOINTS, INTERRUPT, TIMERBASE, UNDOLIMIT, DEVICE, POKE };
 
 constexpr std::size_t MAX_STEP_COUNT = 10000;
+constexpr std::size_t MAX_LEAN_STEP_COUNT = 20000;
 
 const std::vector<std::pair<std::regex, Command>> patterns = {
     {std::regex{R"(^load \$([0-9a-fA-F-]{36})/([0-9a-fA-F-]{36})$)"}, Command::LOAD_PROJECT},
@@ -152,8 +153,8 @@ const std::vector<std::pair<std::regex, Command>> patterns = {
     {std::regex{R"(^load (?:@([0-9a-fA-F]+) )?(?:(relocate) )?%(.+)$)"}, Command::LOAD_FILE},
     {std::regex{R"(^reset$)"}, Command::RESET},
     {std::regex{R"(^clear$)"}, Command::CLEAR},
-    // step [<count>]; a count is 1..10000 (checked below).
-    {std::regex{R"(^step(?: ([0-9]{1,6}))?$)"}, Command::STEP},
+    // step [<count>] [lean]; a count is 1..10000, or 1..20000 for a lean batch (checked below).
+    {std::regex{R"(^step(?: ([0-9]{1,6}))?( lean)?$)"}, Command::STEP},
     // input [<text>]; the text is the rest of the line, as typed (no text is an empty line).
     {std::regex{R"(^input(?: (.*))?$)"}, Command::INPUT},
     // device attach <dd> latch|clock | detach <dd> | set <dd> <hh>; the simulator parses the rest.
@@ -164,6 +165,7 @@ const std::vector<std::pair<std::regex, Command>> patterns = {
     // interrupt <hex device>; timerbase <n>: the argument is checked in the handler, for its own message.
     {std::regex{R"(^interrupt(?: (.*))?$)"}, Command::INTERRUPT},
     {std::regex{R"(^timerbase(?: (.*))?$)"}, Command::TIMERBASE},
+    {std::regex{R"(^undolimit$)"}, Command::UNDOLIMIT},
     // breakpoints <json>: an array of {file, lines}, checked by parse_breakpoints.
     {std::regex{R"(^breakpoints (.*)$)"}, Command::BREAKPOINTS},
 };
@@ -197,6 +199,17 @@ void Server::setup_ws() {
 
             {
                 const std::size_t eventStart = simulator.event_count();
+                // A lean command answers with the lean form, an error too: a failed batch can hold 20000 instructions.
+                bool leanCommand = false;
+                const auto attachChanges = [&](json& problem) {
+                    if (leanCommand) {
+                        problem["lean"] = simulator.lean_since(eventStart);
+                        return;
+                    }
+                    const EventBatch changed = simulator.event_batch(eventStart);
+                    if (!changed.events.empty())
+                        problem["events"] = changed.events;
+                };
 
                 try {
                     if (!request.is_object())
@@ -267,13 +280,19 @@ void Server::setup_ws() {
                             }
                             case Command::STEP: {
                                 std::size_t count = 1;
+                                leanCommand = match[2].matched;
+                                const std::size_t most = leanCommand ? MAX_LEAN_STEP_COUNT : MAX_STEP_COUNT;
                                 if (match[1].matched) {
                                     count = std::stoul(match[1].str());
-                                    if (count < 1 || count > MAX_STEP_COUNT)
-                                        throw std::runtime_error("step count must be between 1 and 10000");
+                                    if (count < 1 || count > most)
+                                        throw std::runtime_error("step count must be between 1 and " + std::to_string(most));
                                 }
-                                const EventBatch batch = simulator.step(count);
-                                response = {{"id", id}, {"result", batch.events}};
+                                if (leanCommand) {
+                                    response = {{"id", id}, {"result", simulator.step_lean(count)}};
+                                } else {
+                                    const EventBatch batch = simulator.step(count);
+                                    response = {{"id", id}, {"result", batch.events}};
+                                }
                                 break;
                             }
                             case Command::POKE: {
@@ -295,6 +314,10 @@ void Server::setup_ws() {
                                     throw std::runtime_error("interrupt takes a device number from 00 to FF");
                                 response = {{"id", id},
                                             {"result", simulator.interrupt(static_cast<std::uint8_t>(std::stoul(device, nullptr, 16)))}};
+                                break;
+                            }
+                            case Command::UNDOLIMIT: {
+                                response = {{"id", id}, {"result", {{"limit", simulator.undo_limit()}}}};
                                 break;
                             }
                             case Command::TIMERBASE: {
@@ -322,21 +345,15 @@ void Server::setup_ws() {
                         throw api::invalid_request("Unknown simulator command: " + commandText);
                 } catch (const api::ApiError& error) {
                     json problem = error.to_json();
-                    const EventBatch changed = simulator.event_batch(eventStart);
-                    if (!changed.events.empty())
-                        problem["events"] = changed.events;
+                    attachChanges(problem);
                     response = {{"id", id}, {"error", std::move(problem)}};
                 } catch (const std::exception& error) {
                     json problem = api::invalid_request(error.what()).to_json();
-                    const EventBatch changed = simulator.event_batch(eventStart);
-                    if (!changed.events.empty())
-                        problem["events"] = changed.events;
+                    attachChanges(problem);
                     response = {{"id", id}, {"error", std::move(problem)}};
                 } catch (...) {
                     json problem = api::internal_error().to_json();
-                    const EventBatch changed = simulator.event_batch(eventStart);
-                    if (!changed.events.empty())
-                        problem["events"] = changed.events;
+                    attachChanges(problem);
                     response = {{"id", id}, {"error", std::move(problem)}};
                 }
             }

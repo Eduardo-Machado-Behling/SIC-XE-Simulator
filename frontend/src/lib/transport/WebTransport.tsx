@@ -6,7 +6,7 @@ import {
     SimulatorProblem,
     SimulatorTransport,
 } from "@/lib/transport/SimulatorTransport";
-import { ExecutionEvent, normalizeExecutionEvents } from "@/lib/simulator/ExecutionEvent";
+import { ExecutionEvent, expandLeanResult, normalizeExecutionEvents } from "@/lib/simulator/ExecutionEvent";
 
 type Request = {
     id: string;
@@ -17,7 +17,7 @@ type Request = {
 type Response<T = unknown> = {
     id: string;
     result?: T;
-    error?: string | (SimulatorProblem & { events?: unknown });
+    error?: string | (SimulatorProblem & { events?: unknown; lean?: unknown });
 };
 
 type EventBatchResponse = {
@@ -167,9 +167,16 @@ export class WebTransport implements SimulatorTransport {
         }
 
         if (response.error) {
-            const { events: rawEvents, ...problem } = response.error;
+            const { events: rawEvents, lean: rawLean, ...problem } = response.error;
             let events: ExecutionEvent[] | null = null;
-            if (Array.isArray(rawEvents)) {
+            if (rawLean !== undefined) {
+                // The error of a lean batch carries the lean form of what ran before it failed.
+                try {
+                    events = expandLeanResult(rawLean);
+                } catch (error) {
+                    console.error("Invalid lean summary attached to simulator error:", error);
+                }
+            } else if (Array.isArray(rawEvents)) {
                 try {
                     events = normalizeExecutionEvents(rawEvents);
                 } catch (error) {
@@ -259,9 +266,19 @@ export class WebTransport implements SimulatorTransport {
         return this.request<string[]>("/simulator/architectures");
     }
 
-    async step(count?: number): Promise<ExecutionEvent[]> {
-        const command = count === undefined ? "step" : `step ${count}`;
-        return normalizeExecutionEvents(await this.send<unknown>(command));
+    async step(count?: number, lean = false): Promise<ExecutionEvent[]> {
+        const command = (count === undefined ? "step" : `step ${count}`) + (lean ? " lean" : "");
+        const answer = await this.send<unknown>(command);
+        // A lean batch answers a summary; the events it stands for are rebuilt here.
+        return lean ? expandLeanResult(answer) : normalizeExecutionEvents(answer);
+    }
+
+    async undoLimit(): Promise<number> {
+        const answer = await this.send<{ limit?: unknown }>("undolimit");
+        if (typeof answer?.limit !== "number" || !Number.isInteger(answer.limit) || answer.limit < 0) {
+            throw new TypeError("Invalid undo limit from the simulator");
+        }
+        return answer.limit;
     }
 
     async input(text: string): Promise<ExecutionEvent[]> {
