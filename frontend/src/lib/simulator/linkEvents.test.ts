@@ -30,6 +30,16 @@ describe("ProgramLinked events", () => {
         expect(event.details.trace[0].pass).toBe("1");
     });
 
+    it("read a missing mode as linker only and keep linker-relocator", () => {
+        const mode = (overrides: Record<string, unknown>) => {
+            const event = normalizeExecutionEvent(linked(overrides));
+            return event.type === "ProgramLinked" ? event.details.mode : null;
+        };
+        expect(mode({})).toBe("linker");
+        expect(mode({ mode: "linker" })).toBe("linker");
+        expect(mode({ mode: "linker-relocator" })).toBe("linker-relocator");
+    });
+
     it("are rejected when the linked program has no text", () => {
         expect(() => normalizeExecutionEvent(linked({ out: { name: "PROG", bands: [] } })))
             .toThrow(/ProgramLinked/);
@@ -58,7 +68,7 @@ describe("events of linked programs", () => {
         });
         expect(event).toEqual({
             type: "ProgramAssembled",
-            details: { symbols: [{ name: "SUBB", value: 4104, section: "SUBB", file: "sub.asm" }] },
+            details: { symbols: [{ name: "SUBB", value: 4104, section: "SUBB", file: "sub.asm" }], literals: [] },
         });
     });
 });
@@ -66,6 +76,12 @@ describe("events of linked programs", () => {
 describe("loadCommand", () => {
     it("names every file and the load address in hexadecimal", () => {
         expect(loadCommand(["a.asm", "b.asm"], 0x1000)).toBe("load @1000 %a.asm %b.asm");
+    });
+
+    it("puts relocate between the address and the files when the linker relocates", () => {
+        expect(loadCommand(["a.asm", "b.asm"], 0x1000, true)).toBe("load @1000 relocate %a.asm %b.asm");
+        expect(loadCommand(["a.asm"], 0, true)).toBe("load relocate %a.asm");
+        expect(loadCommand(["a.asm"], 0x1000, false)).toBe("load @1000 %a.asm");
     });
 
     it("leaves the address out when it is 0, as a single-file load always did", () => {

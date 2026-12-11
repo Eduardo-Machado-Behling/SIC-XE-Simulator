@@ -43,6 +43,46 @@ bool EventManager::undo() {
     return false;
 }
 
+bool EventManager::undo_instruction(std::size_t floor, nlohmann::json& writes) {
+    const auto at = [this](std::size_t position) -> IEvent& { return *m_history[m_execution_order[position]]; };
+
+    // The last executed instruction, then the fetch that started it.
+    std::size_t end = m_cursor;
+    while (end > floor && !at(end - 1).ends_instruction())
+        --end;
+    if (end <= floor)
+        return false;
+    std::size_t start = end - 1;
+    while (start > floor && !at(start - 1).starts_instruction())
+        --start;
+    if (start <= floor)
+        return false;
+    --start;
+
+    // Check every write before restoring any, so a logic error leaves the state alone.
+    nlohmann::json inverse = nlohmann::json::array();
+    for (std::size_t i = m_cursor; i > start; --i) {
+        IEvent& event = at(i - 1);
+        if (!event.mutates())
+            continue;
+        nlohmann::json write = event.serialize();
+        if (!write.contains("old_value") || !write.contains("value"))
+            throw std::logic_error("A mutating event must keep its old value to be undone");
+        write["value"].swap(write["old_value"]);
+        inverse.push_back(std::move(write));
+    }
+
+    for (std::size_t i = m_cursor; i > start; --i) {
+        IEvent& event = at(i - 1);
+        if (event.mutates())
+            event.restore(m_state);
+    }
+    m_cursor = start;
+    for (auto& write : inverse)
+        writes.push_back(std::move(write));
+    return true;
+}
+
 bool EventManager::redo() {
     while (m_cursor < m_execution_order.size()) {
         IEvent& event = *m_history[m_execution_order[m_cursor]];

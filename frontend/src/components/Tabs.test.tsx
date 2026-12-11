@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { Tabs, type TabDefinition } from "@/components/Tabs";
 
@@ -182,5 +182,57 @@ describe("Tabs", () => {
             expect(panel?.getAttribute("role")).toBe("tabpanel");
             expect(panel?.getAttribute("aria-labelledby")).toBe(tab.id);
         }
+    });
+
+    it("shows a close button on a closable tab, which closes without selecting", async () => {
+        const user = userEvent.setup();
+        const onClose = vi.fn();
+        const tabs: TabDefinition[] = [
+            { id: "cpu", label: "CPU", content: <p>cpu</p> },
+            { id: "tool", label: "Clock (20)", content: <p>clock</p>, onClose },
+        ];
+        render(<Tabs label="Execution view" tabs={tabs} />);
+
+        expect(screen.queryByRole("button", { name: "Remove CPU" })).toBeNull();
+        await user.click(screen.getByRole("button", { name: "Remove Clock (20)" }));
+        expect(onClose).toHaveBeenCalledTimes(1);
+        expect(selectedTab()).toBe("CPU");
+    });
+
+    it("closes a focused closable tab with Delete, and ignores Delete on the others", async () => {
+        const user = userEvent.setup();
+        const onClose = vi.fn();
+        const tabs: TabDefinition[] = [
+            { id: "cpu", label: "CPU", content: <p>cpu</p> },
+            { id: "tool", label: "Clock", content: <p>clock</p>, onClose },
+        ];
+        render(<Tabs label="Execution view" tabs={tabs} selectedId="tool" />);
+
+        screen.getByRole("tab", { name: "CPU" }).focus();
+        await user.keyboard("{Delete}");
+        expect(onClose).not.toHaveBeenCalled();
+        screen.getByRole("tab", { name: "Clock" }).focus();
+        await user.keyboard("{Delete}");
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("renders the trailing slot outside the tab list", () => {
+        render(<Tabs label="Execution view" tabs={TABS} trailing={<button type="button">Add</button>} />);
+
+        const add = screen.getByRole("button", { name: "Add" });
+        expect(screen.getByRole("tablist").contains(add)).toBe(false);
+    });
+
+    it("scrolls the selected tab into view", async () => {
+        const user = userEvent.setup();
+        const scrollIntoView = vi.fn();
+        Element.prototype.scrollIntoView = scrollIntoView;
+        render(<Tabs label="Execution view" tabs={TABS} />);
+
+        await user.click(screen.getByRole("tab", { name: "Listing" }));
+        const last = scrollIntoView.mock.contexts.at(-1) as HTMLElement;
+        expect(last.textContent).toBe("Listing");
+        expect(scrollIntoView).toHaveBeenLastCalledWith({ inline: "nearest", block: "nearest" });
+        delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     });
 });

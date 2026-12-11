@@ -62,7 +62,8 @@ std::optional<DirectiveKind> findDirective(std::string_view n) {
       {"BASE", DirectiveKind::Base},   {"NOBASE", DirectiveKind::Nobase},
       {"EQU", DirectiveKind::Equ},     {"ORG", DirectiveKind::Org},
       {"CSECT", DirectiveKind::Csect}, {"EXTDEF", DirectiveKind::Extdef},
-      {"EXTREF", DirectiveKind::Extref}, {"ENTRY", DirectiveKind::Entry}};
+      {"EXTREF", DirectiveKind::Extref}, {"ENTRY", DirectiveKind::Entry},
+      {"LTORG", DirectiveKind::Ltorg}};
   auto it = table.find(n);
   if (it == table.end()) return std::nullopt;
   return it->second;

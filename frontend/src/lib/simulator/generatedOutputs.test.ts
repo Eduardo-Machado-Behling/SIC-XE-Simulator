@@ -6,6 +6,7 @@ import { macroReportFixture } from "@/lib/simulator/macroFixtures";
 
 const link: LinkReport = {
     loadAddress: 0x1000,
+    mode: "linker",
     estab: [],
     objects: [
         { source: "main.asm", text: "H PROG   000000 000008\n" },

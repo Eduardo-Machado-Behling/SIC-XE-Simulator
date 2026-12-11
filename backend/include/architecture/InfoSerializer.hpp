@@ -35,6 +35,9 @@ inline json serialize(RegisterType value)
 
         case RegisterType::SPECIAL_PURPOSE:
             return "special_purpose";
+
+        case RegisterType::INTERNAL:
+            return "internal";
     }
 
     return nullptr;

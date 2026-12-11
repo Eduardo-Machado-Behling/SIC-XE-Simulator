@@ -117,21 +117,55 @@ void Server::setup_http() {
     this->setup_http_api();
 }
 
+// The payload of `breakpoints`: an array of {"file": string, "lines": [integers >= 1]}.
+static std::vector<BreakpointSpec> parse_breakpoints(const std::string& text) {
+    const char* const problem = "breakpoints must be a JSON array of {file, lines}";
+    const json parsed = json::parse(text, nullptr, false);
+    if (!parsed.is_array())
+        throw std::runtime_error(problem);
+
+    std::vector<BreakpointSpec> specs;
+    for (const json& item : parsed) {
+        if (!item.is_object() || !item.contains("file") || !item["file"].is_string() ||
+            !item.contains("lines") || !item["lines"].is_array())
+            throw std::runtime_error(problem);
+        BreakpointSpec spec{item["file"].get<std::string>(), {}};
+        for (const json& line : item["lines"]) {
+            if (!line.is_number_integer() || line.get<long long>() < 1)
+                throw std::runtime_error(problem);
+            spec.lines.push_back(static_cast<std::size_t>(line.get<long long>()));
+        }
+        specs.push_back(std::move(spec));
+    }
+    return specs;
+}
+
 // TODO: this a Jerry-rig, a Jury-rig, a Makeshift solution, a MacGyver, a Quick fix, a Kludge, ...
-enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP, INPUT };
+enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP, INPUT, BACK, BREAKPOINTS, INTERRUPT, TIMERBASE, DEVICE, POKE };
 
 constexpr std::size_t MAX_STEP_COUNT = 10000;
 
 const std::vector<std::pair<std::regex, Command>> patterns = {
     {std::regex{R"(^load \$([0-9a-fA-F-]{36})/([0-9a-fA-F-]{36})$)"}, Command::LOAD_PROJECT},
-    // load [@<hex address>] %<path> [%<path> ...]; paths are separated by " %".
-    {std::regex{R"(^load (?:@([0-9a-fA-F]+) )?%(.+)$)"}, Command::LOAD_FILE},
+    // load [@<hex address>] [relocate ]%<path> [%<path> ...]; paths are separated by " %".
+    // "relocate" makes the linker relocate (the loader is then absolute).
+    {std::regex{R"(^load (?:@([0-9a-fA-F]+) )?(?:(relocate) )?%(.+)$)"}, Command::LOAD_FILE},
     {std::regex{R"(^reset$)"}, Command::RESET},
     {std::regex{R"(^clear$)"}, Command::CLEAR},
     // step [<count>]; a count is 1..10000 (checked below).
     {std::regex{R"(^step(?: ([0-9]{1,6}))?$)"}, Command::STEP},
     // input [<text>]; the text is the rest of the line, as typed (no text is an empty line).
     {std::regex{R"(^input(?: (.*))?$)"}, Command::INPUT},
+    // device attach <dd> latch|clock | detach <dd> | set <dd> <hh>; the simulator parses the rest.
+    {std::regex{R"(^device(?: (.*))?$)"}, Command::DEVICE},
+    // poke <hex address> <hex bytes>; the simulator parses the rest.
+    {std::regex{R"(^poke(?: (.*))?$)"}, Command::POKE},
+    {std::regex{R"(^back$)"}, Command::BACK},
+    // interrupt <hex device>; timerbase <n>: the argument is checked in the handler, for its own message.
+    {std::regex{R"(^interrupt(?: (.*))?$)"}, Command::INTERRUPT},
+    {std::regex{R"(^timerbase(?: (.*))?$)"}, Command::TIMERBASE},
+    // breakpoints <json>: an array of {file, lines}, checked by parse_breakpoints.
+    {std::regex{R"(^breakpoints (.*)$)"}, Command::BREAKPOINTS},
 };
 
 void Server::setup_ws() {
@@ -207,7 +241,8 @@ void Server::setup_ws() {
                                 if (address.size() > 8)
                                     throw std::runtime_error("load address out of range");
                                 std::vector<std::string> paths;
-                                const std::string list = match[2];
+                                const std::string list = match[3];
+                                const bool relocateInLinker = match[2].matched;
                                 for (std::size_t from = 0;;) {
                                     const std::size_t next = list.find(" %", from);
                                     paths.push_back(list.substr(from, next == std::string::npos ? std::string::npos : next - from));
@@ -216,7 +251,7 @@ void Server::setup_ws() {
                                     from = next + 2;
                                 }
                                 const EventBatch batch = simulator.load_files(
-                                    paths, address.empty() ? 0 : std::stoull(address, nullptr, 16));
+                                    paths, address.empty() ? 0 : std::stoull(address, nullptr, 16), relocateInLinker);
                                 response = {{"id", id}, {"result", batch.serialize()}};
                                 break;
                             }
@@ -238,6 +273,39 @@ void Server::setup_ws() {
                                         throw std::runtime_error("step count must be between 1 and 10000");
                                 }
                                 const EventBatch batch = simulator.step(count);
+                                response = {{"id", id}, {"result", batch.events}};
+                                break;
+                            }
+                            case Command::POKE: {
+                                const EventBatch batch = simulator.poke(match[1].str());
+                                response = {{"id", id}, {"result", batch.events}};
+                                break;
+                            }
+                            case Command::DEVICE: {
+                                response = {{"id", id}, {"result", simulator.device(match[1].str())}};
+                                break;
+                            }
+                            case Command::BREAKPOINTS: {
+                                response = {{"id", id}, {"result", simulator.set_breakpoints(parse_breakpoints(match[1].str()))}};
+                                break;
+                            }
+                            case Command::INTERRUPT: {
+                                const std::string device = match[1].str();
+                                if (!std::regex_match(device, std::regex{"[0-9A-Fa-f]{1,2}"}))
+                                    throw std::runtime_error("interrupt takes a device number from 00 to FF");
+                                response = {{"id", id},
+                                            {"result", simulator.interrupt(static_cast<std::uint8_t>(std::stoul(device, nullptr, 16)))}};
+                                break;
+                            }
+                            case Command::TIMERBASE: {
+                                const std::string text = match[1].str();
+                                if (!std::regex_match(text, std::regex{"[0-9]{1,7}"}) || std::stoul(text) < 1 || std::stoul(text) > 1000000)
+                                    throw std::runtime_error("timerbase takes a whole number from 1 to 1000000");
+                                response = {{"id", id}, {"result", simulator.timer_base(static_cast<std::uint32_t>(std::stoul(text))).events}};
+                                break;
+                            }
+                            case Command::BACK: {
+                                const EventBatch batch = simulator.step_back();
                                 response = {{"id", id}, {"result", batch.events}};
                                 break;
                             }

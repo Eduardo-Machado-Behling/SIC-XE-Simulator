@@ -10,6 +10,7 @@
 
 #include "DecodedInstruction.hpp"
 #include "Devices.hpp"
+#include "Interrupts.hpp"
 #include "architecture/events/DeviceWrite.hpp"
 #include "memory/MemoryAccessor.hpp"
 #include "memory/RegisterAccessor.hpp"
@@ -23,10 +24,11 @@
 namespace {
 
 constexpr std::uint32_t WORD_MASK = 0xFFFFFF;
-constexpr std::uint8_t CC_MASK = 0xC0;
+// CC is bits 6-7 of SW (Beck, Appendix C), the two low bits of its first byte.
+constexpr std::uint8_t CC_MASK = 0x03;
 constexpr std::uint8_t CC_LESS = 0x00;
-constexpr std::uint8_t CC_EQUAL = 0x40;
-constexpr std::uint8_t CC_GREATER = 0x80;
+constexpr std::uint8_t CC_EQUAL = 0x01;
+constexpr std::uint8_t CC_GREATER = 0x02;
 
 Word read_register(RegisterAccessor& registers, const char* name) {
     return Word::from_bytes(registers.read(name));
@@ -137,7 +139,7 @@ bool CompRInstruction::execute(ExecutionContext& context, RegistersOperand opera
 
 bool DivInstruction::execute(ExecutionContext& context, ValueOperand operand) const {
     const auto divisor = operand.value.as_signed();
-    if (divisor == 0) throw std::domain_error("SIC/XE integer division by zero");
+    if (divisor == 0) throw interrupts::ProgramInterrupt(4, "SIC/XE integer division by zero");
     const auto dividend = read_register(context.registers, "A").as_signed();
     write_register(context.registers, "A", Word(dividend / divisor));
     return true;
@@ -145,7 +147,7 @@ bool DivInstruction::execute(ExecutionContext& context, ValueOperand operand) co
 
 bool DivRInstruction::execute(ExecutionContext& context, RegistersOperand operand) const {
     const auto divisor = read_register(context.registers, operand.r1).as_signed();
-    if (divisor == 0) throw std::domain_error("SIC/XE register division by zero");
+    if (divisor == 0) throw interrupts::ProgramInterrupt(4, "SIC/XE register division by zero");
     const auto dividend = read_register(context.registers, operand.r2).as_signed();
     write_register(context.registers, operand.r2, Word(dividend / divisor));
     return true;
@@ -356,23 +358,45 @@ std::uint8_t device_number(ValueOperand operand) {
 
 bool RdInstruction::execute(ExecutionContext& context, ValueOperand operand) const {
     const auto device = device_number(operand);
-    if (device != INPUT_DEVICE)
-        not_connected(device);
+    if (device != INPUT_DEVICE) {
+        const auto attached = context.devices ? context.devices->attached.find(device)
+                                              : std::map<std::uint8_t, AttachedDevice>::iterator{};
+        if (context.devices == nullptr || attached == context.devices->attached.end())
+            not_connected(device);
+        auto bytes = context.registers.read("A");
+        bytes.back() = attached->second.kind == AttachedDevice::Kind::Latch ? attached->second.value : 0;
+        context.registers.write("A", bytes);
+        return true;
+    }
     if (context.devices == nullptr || context.devices->input.empty())
         throw std::runtime_error("RD: no input available on device F1");
 
     // RD loads the rightmost byte of A and leaves the other two alone.
     auto bytes = context.registers.read("A");
     bytes.back() = context.devices->input.front();
+    context.devices->consumed.push_back({context.devices->executed, bytes.back()});
     context.devices->input.pop_front();
     context.registers.write("A", bytes);
+    // Channel F means "F1 has unread input": once the queue is empty there is nothing to signal.
+    if (context.devices->input.empty()) {
+        const auto pend = Word::from_bytes(context.registers.read("PEND")).as_unsigned();
+        const auto cleared = pend & ~interrupts::pend_io(0xF);
+        if (cleared != pend)
+            context.registers.write("PEND", Word(cleared).to_bytes());
+    }
     return true;
 }
 
 bool WdInstruction::execute(ExecutionContext& context, ValueOperand operand) const {
     const auto device = device_number(operand);
-    if (device != OUTPUT_DEVICE)
-        not_connected(device);
+    if (device != OUTPUT_DEVICE) {
+        if (context.devices == nullptr || context.devices->attached.count(device) == 0)
+            not_connected(device);
+        auto& attached = context.devices->attached.at(device);
+        if (attached.kind == AttachedDevice::Kind::Latch)
+            attached.value = context.registers.read("A").back();
+        return true;
+    }
     if (context.devices == nullptr)
         throw std::runtime_error("WD: no devices are connected");
 
@@ -384,9 +408,10 @@ bool WdInstruction::execute(ExecutionContext& context, ValueOperand operand) con
 
 bool TdInstruction::execute(ExecutionContext& context, ValueOperand operand) const {
     const auto device = device_number(operand);
-    if (device != INPUT_DEVICE && device != OUTPUT_DEVICE)
+    if (device != INPUT_DEVICE && device != OUTPUT_DEVICE &&
+        (context.devices == nullptr || context.devices->attached.count(device) == 0))
         not_connected(device);
-    set_condition_code(context.registers, CC_LESS);  // both devices are always ready
+    set_condition_code(context.registers, CC_LESS);  // every device is always ready
     return true;
 }
 
@@ -397,15 +422,54 @@ DEFINE_UNIMPLEMENTED_INSTRUCTION(FixInstruction, NoneOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(FloatInstruction, NoneOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(HioInstruction, NoneOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(LdfInstruction, FloatOperand)
-DEFINE_UNIMPLEMENTED_INSTRUCTION(LpsInstruction, AddressOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(MulFInstruction, FloatOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(NormInstruction, NoneOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(SioInstruction, NoneOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(SskInstruction, AddressOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(StfInstruction, AddressOperand)
-DEFINE_UNIMPLEMENTED_INSTRUCTION(StiInstruction, AddressOperand)
-DEFINE_UNIMPLEMENTED_INSTRUCTION(StswInstruction, AddressOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(SubFInstruction, FloatOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(TioInstruction, NoneOperand)
 
 #undef DEFINE_UNIMPLEMENTED_INSTRUCTION
+
+// ---------------------------------------------------------------------------
+// System instructions (Beck, Appendix A and 6.2.1). Privilege is checked before they run.
+
+// LPS m loads SW, PC, A X L B S T (3 bytes each) and F (6) from the 30 bytes at m: how a handler
+// returns (LPS on its work area's old-SW block) and how a program enables interrupts.
+bool LpsInstruction::execute(ExecutionContext& context, AddressOperand operand) const {
+    std::vector<byte_t> block;
+    context.memory.read(operand.address.as_unsigned(), interrupts::CONTEXT_BYTES, block);
+    static const char* const NAMES[] = {"SW", "PC", "A", "X", "L", "B", "S", "T"};
+    std::size_t at = 0;
+    for (const char* name : NAMES) {
+        context.registers.write(name, std::vector<byte_t>(block.begin() + at, block.begin() + at + 3));
+        at += 3;
+    }
+    context.registers.write("F", std::vector<byte_t>(block.begin() + at, block.begin() + at + 6));
+    return true;
+}
+
+bool StswInstruction::execute(ExecutionContext& context, AddressOperand operand) const {
+    context.memory.write(operand.address.as_unsigned(), context.registers.read("SW"));
+    return true;
+}
+
+// SVC n raises a class I interrupt with ICODE n; it is taken right after this instruction when
+// class I is unmasked, and stays pending (in PEND) otherwise.
+bool SvcInstruction::execute(ExecutionContext& context, ValueOperand operand) const {
+    const std::uint32_t pending = Word::from_bytes(context.registers.peek("PEND")).as_unsigned();
+    const std::uint32_t next = (pending & ~(interrupts::PEND_SVC | interrupts::PEND_SVC_CODE)) |
+                               interrupts::PEND_SVC | ((operand.value.as_unsigned() & 0xF) << 4);
+    context.registers.write("PEND", Word(next).to_bytes());
+    return true;
+}
+
+// STI m: the interval timer counts down from the 3 bytes at m, and its tick count starts again.
+bool StiInstruction::execute(ExecutionContext& context, AddressOperand operand) const {
+    std::vector<byte_t> value;
+    context.memory.read(operand.address.as_unsigned(), 3, value);
+    context.registers.write("TIMER", value);
+    context.registers.write("TICKS", std::vector<byte_t>(3, 0));
+    return true;
+}

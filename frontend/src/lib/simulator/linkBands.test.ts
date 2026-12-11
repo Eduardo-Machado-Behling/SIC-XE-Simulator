@@ -6,6 +6,7 @@ import { bandDecorations } from "@/lib/simulator/macroBands";
 
 const report: LinkReport = {
     loadAddress: 0x1000,
+    mode: "linker",
     estab: [
         { section: "PROG", symbol: "", address: 0, length: 0x23, file: "main.asm" },
         { section: "PROG", symbol: "N", address: 0x1a, length: 0, file: "main.asm" },
@@ -27,6 +28,15 @@ const report: LinkReport = {
 const t = (key: string, vars?: Record<string, string | number>) => `${key} ${JSON.stringify(vars)}`;
 
 describe("linkBands", () => {
+    it("does not add the load address again when the linker already relocated", () => {
+        const absolute: LinkReport = {
+            ...report,
+            mode: "linker-relocator",
+            estab: report.estab.map((row) => ({ ...row, address: row.address + 0x1000 })),
+        };
+        expect(linkBands(absolute, t).map((band) => band.hover)).toEqual(linkBands(report, t).map((band) => band.hover));
+    });
+
     it("gives each section of the linked program its own band, colour, origin label and origin", () => {
         expect(linkBands(report, t)).toMatchObject([
             { from: 2, to: 5, colorIndex: 0, label: "main.asm · PROG", file: "main.asm", section: "PROG" },

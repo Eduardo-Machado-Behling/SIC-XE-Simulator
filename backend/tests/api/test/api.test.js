@@ -30,7 +30,13 @@ import storageLimits from './suites/storage-limits.js';
 import sync from './suites/sync.js';
 import wsMacros from './suites/ws-macros.js';
 import wsLinker from './suites/ws-linker.js';
+import wsLiterals from './suites/ws-literals.js';
 import wsStep from './suites/ws-step.js';
+import wsDevices from './suites/ws-devices.js';
+import wsPoke from './suites/ws-poke.js';
+import wsStepBack from './suites/ws-step-back.js';
+import wsBreakpoints from './suites/ws-breakpoints.js';
+import wsInterrupts from './suites/ws-interrupts.js';
 
 const ctx = { server: null, api: null };
 
@@ -76,7 +82,13 @@ startup(ctx);
 storageLimits();
 wsMacros(ctx);
 wsLinker(ctx);
+wsLiterals(ctx);
 wsStep(ctx);
+wsDevices(ctx);
+wsPoke(ctx);
+wsStepBack(ctx);
+wsBreakpoints(ctx);
+wsInterrupts(ctx);
 defaultSources(ctx);
 
 describe('coverage of the OpenAPI document', () => {

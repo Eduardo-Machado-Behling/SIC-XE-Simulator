@@ -51,7 +51,7 @@ const ARCH: ArchitectureInfo = {
 function assembled(...names: string[]): ExecutionEvent[] {
     return [{
         type: "ProgramAssembled",
-        details: { symbols: names.map((name, index) => ({ name, value: 0x1000 + 3 * index })) },
+        details: { symbols: names.map((name, index) => ({ name, value: 0x1000 + 3 * index })), literals: [] },
     }];
 }
 

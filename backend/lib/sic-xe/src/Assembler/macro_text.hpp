@@ -81,7 +81,8 @@ using FormalLookup = std::function<std::optional<Piece>(std::string_view word, s
 
 // Identifier tokens outside quotes and comments become Param when `lookup` finds them,
 // except right after '$' (a register) and the C/X of a C'..' / X'..' literal.
-// ".NAME" of a formal drops the dot; ".SER" is the system formal.
+// ".NAME" of a formal drops the dot; ".SER" is the system formal. A "->" right after a
+// parameter is dropped and joins it to the text that follows (ID->A with ID = K gives KA).
 PieceLine toPieces(std::string_view line, const FormalLookup& lookup);
 
 // ---- prototype ----------------------------------------------------------------

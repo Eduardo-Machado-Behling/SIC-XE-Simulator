@@ -1,5 +1,11 @@
 #include "Simulator.hpp"
 
+#include "architecture/events/StepBack.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -9,6 +15,7 @@ const Project& Simulator::load_project(Project project) {
 
     // A new project establishes a new simulator-state baseline.
     m_eventManager.clear();
+    m_stepBackFloor = 0;
     m_memory.clear();
     m_registers.deallocate_all();
 
@@ -32,10 +39,12 @@ EventBatch Simulator::load_file(const std::string& filepath) {
     return load_files({filepath}, 0);
 }
 
-EventBatch Simulator::load_files(const std::vector<std::string>& filepaths, std::uint64_t loadAddress) {
+EventBatch Simulator::load_files(const std::vector<std::string>& filepaths, std::uint64_t loadAddress,
+                                 bool relocateInLinker) {
     // A Run starts a new program, so undo never reaches back past it; without this
     // the log (with a 1 MiB memory snapshot per Run) only grows.
     m_eventManager.clear();
+    m_stepBackFloor = 0;
     const std::size_t from = 0;
 
     if (!m_hasCurrentProject)
@@ -55,7 +64,8 @@ EventBatch Simulator::load_files(const std::vector<std::string>& filepaths, std:
         files.push_back({path, m_currentProject.files.at(path)});
     }
 
-    m_architectureManager.get()->load_files(files, static_cast<std::uint32_t>(loadAddress));
+    m_architectureManager.get()->load_files(files, static_cast<std::uint32_t>(loadAddress), relocateInLinker);
+    m_stepBackFloor = m_eventManager.cursor();
 
     const std::size_t to = m_eventManager.size();
     return {from, to, m_eventManager.events_since(from)};
@@ -83,6 +93,7 @@ EventBatch Simulator::reset() {
     const std::size_t from = m_eventManager.size();
     arch->reset();
     arch->consume_events(); // Drain legacy notifications during migration.
+    m_stepBackFloor = m_eventManager.cursor();
 
     const std::size_t to = m_eventManager.size();
     return {from, to, m_eventManager.events_since(from)};
@@ -97,6 +108,8 @@ EventBatch Simulator::clear() {
         m_registers.clear();
     }
 
+    m_stepBackFloor = m_eventManager.cursor();
+
     const std::size_t to = m_eventManager.size();
     return {from, to, m_eventManager.events_since(from)};
 }
@@ -110,6 +123,38 @@ EventBatch Simulator::step(std::size_t count) {
 
     const std::size_t from = m_eventManager.size();
     arch->step(count);
+    arch->consume_events(); // Drain legacy notifications during migration.
+
+    const std::size_t to = m_eventManager.size();
+    return {from, to, m_eventManager.events_since(from)};
+}
+
+nlohmann::json Simulator::set_breakpoints(const std::vector<BreakpointSpec>& specs) {
+    IArchitecture* arch = m_architectureManager.get();
+
+    if (!arch) {
+        throw std::runtime_error("No architecture is loaded");
+    }
+
+    return {{"addresses", arch->set_breakpoints(specs)}};
+}
+
+EventBatch Simulator::step_back() {
+    IArchitecture* arch = m_architectureManager.get();
+
+    if (!arch) {
+        throw std::runtime_error("No architecture is loaded");
+    }
+
+    const std::size_t from = m_eventManager.size();
+    nlohmann::json writes = nlohmann::json::array();
+    if (!m_eventManager.undo_instruction(m_stepBackFloor, writes))
+        throw std::runtime_error("nothing to step back");
+
+    // The StepBack event comes before the preview fetch the architecture adds: a client
+    // highlights the last InstructionFetched.
+    m_eventManager.execute(std::make_unique<architecture::events::StepBack>(std::move(writes)));
+    arch->instruction_undone();
     arch->consume_events(); // Drain legacy notifications during migration.
 
     const std::size_t to = m_eventManager.size();
@@ -164,6 +209,79 @@ std::vector<std::uint32_t> codePoints(const std::string& text) {
 
 } // namespace
 
+namespace {
+
+// Exactly two hex digits.
+std::optional<std::uint8_t> hexByte(const std::string& text) {
+    if (text.size() != 2 || !std::isxdigit(static_cast<unsigned char>(text[0])) ||
+        !std::isxdigit(static_cast<unsigned char>(text[1])))
+        return std::nullopt;
+    return static_cast<std::uint8_t>(std::stoul(text, nullptr, 16));
+}
+
+} // namespace
+
+nlohmann::json Simulator::device(const std::string& args) {
+    IArchitecture* arch = m_architectureManager.get();
+    if (!arch)
+        throw std::runtime_error("No architecture is loaded");
+
+    const std::string usage = "device takes: attach <dd> latch|clock, detach <dd>, set <dd> <hh>";
+    std::vector<std::string> words;
+    std::istringstream stream(args);
+    for (std::string word; stream >> word;)
+        words.push_back(word);
+    if (words.size() < 2)
+        throw std::runtime_error(usage);
+
+    const auto device = hexByte(words[1]);
+    if (words[0] == "attach" && words.size() == 3 && device && (words[2] == "latch" || words[2] == "clock"))
+        arch->attach_device(*device, words[2]);
+    else if (words[0] == "detach" && words.size() == 2 && device)
+        arch->detach_device(*device);
+    else if (words[0] == "set" && words.size() == 3 && device && hexByte(words[2]))
+        arch->set_device(*device, *hexByte(words[2]));
+    else
+        throw std::runtime_error(usage);
+
+    nlohmann::json devices = nlohmann::json::array();
+    for (const auto& attached : arch->attached_devices())
+        devices.push_back({{"device", attached.device}, {"kind", attached.kind}, {"value", attached.value}});
+    return {{"devices", devices}};
+}
+
+EventBatch Simulator::poke(const std::string& args) {
+    IArchitecture* arch = m_architectureManager.get();
+    if (!arch)
+        throw std::runtime_error("No architecture is loaded");
+
+    const std::string usage = "poke takes an address and an even number of hex digits";
+    std::istringstream stream(args);
+    std::string address, digits, extra;
+    stream >> address >> digits;
+    const bool isHex = [](const std::string& text) {
+        return !text.empty() && std::all_of(text.begin(), text.end(),
+                                            [](unsigned char c) { return std::isxdigit(c) != 0; });
+    }(address) && !digits.empty() && std::all_of(digits.begin(), digits.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
+    if (!isHex || (stream >> extra) || address.size() > 6 || digits.size() % 2 != 0 || digits.size() > 2 * 8192)
+        throw std::runtime_error(usage);
+
+    const std::size_t start = std::stoul(address, nullptr, 16);
+    std::vector<byte_t> bytes;
+    for (std::size_t i = 0; i < digits.size(); i += 2)
+        bytes.push_back(static_cast<byte_t>(std::stoul(digits.substr(i, 2), nullptr, 16)));
+    if (start + bytes.size() > arch->info().memory.address_space_size)
+        throw std::runtime_error("poke goes past the end of memory");
+
+    const std::size_t from = m_eventManager.size();
+    m_memoryAccessor.write(start, bytes);
+    // A poke is not an instruction: stepping back must stop here, so a data preset poked after Run
+    // is never undone into the program's old memory.
+    m_stepBackFloor = m_eventManager.cursor();
+    const std::size_t to = m_eventManager.size();
+    return {from, to, m_eventManager.events_since(from)};
+}
+
 EventBatch Simulator::input(const std::string& text) {
     IArchitecture* arch = m_architectureManager.get();
 
@@ -181,7 +299,33 @@ EventBatch Simulator::input(const std::string& text) {
 
     const std::size_t from = m_eventManager.size();
     arch->provide_input(bytes);
+    arch->raise_io(0xF1);   // typed input is a signal of device F1 (channel F)
 
+    const std::size_t to = m_eventManager.size();
+    return {from, to, m_eventManager.events_since(from)};
+}
+
+nlohmann::json Simulator::interrupt(std::uint8_t device) {
+    IArchitecture* arch = m_architectureManager.get();
+
+    if (!arch) {
+        throw std::runtime_error("No architecture is loaded");
+    }
+
+    const std::size_t from = m_eventManager.size();
+    const std::uint32_t pending = arch->raise_io(device);
+    return {{"pending", pending}, {"events", m_eventManager.events_since(from)}};
+}
+
+EventBatch Simulator::timer_base(std::uint32_t instructions) {
+    IArchitecture* arch = m_architectureManager.get();
+
+    if (!arch) {
+        throw std::runtime_error("No architecture is loaded");
+    }
+
+    const std::size_t from = m_eventManager.size();
+    arch->set_timer_base(instructions);
     const std::size_t to = m_eventManager.size();
     return {from, to, m_eventManager.events_since(from)};
 }

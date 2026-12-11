@@ -6,9 +6,11 @@ export interface LinkSettings {
     linkSet: string[];
     /** PROGADDR, the address the relocating loader places the program at. */
     loadAddress: number;
+    /** The "ligador-relocador" variant: the linker relocates and the loader is absolute. */
+    relocateInLinker: boolean;
 }
 
-const DEFAULTS: LinkSettings = { linkSet: [], loadAddress: 0 };
+const DEFAULTS: LinkSettings = { linkSet: [], loadAddress: 0, relocateInLinker: false };
 
 const key = (projectId: string) => `sicxe.link.${projectId}`;
 
@@ -18,10 +20,11 @@ export function readLinkSettings(projectId: string): LinkSettings {
         if (!raw) return { ...DEFAULTS, linkSet: [] };
         const parsed: unknown = JSON.parse(raw);
         if (typeof parsed !== "object" || parsed === null) return { ...DEFAULTS, linkSet: [] };
-        const { linkSet, loadAddress } = parsed as Record<string, unknown>;
+        const { linkSet, loadAddress, relocateInLinker } = parsed as Record<string, unknown>;
         if (!Array.isArray(linkSet) || !linkSet.every((path) => typeof path === "string")) return { ...DEFAULTS, linkSet: [] };
         if (typeof loadAddress !== "number" || !Number.isInteger(loadAddress) || loadAddress < 0) return { ...DEFAULTS, linkSet: [] };
-        return { linkSet, loadAddress };
+        // Settings stored before the option existed have no field: it reads as off.
+        return { linkSet, loadAddress, relocateInLinker: relocateInLinker === true };
     } catch {
         return { ...DEFAULTS, linkSet: [] };
     }

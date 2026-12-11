@@ -86,7 +86,8 @@ export default function wsStep(ctx) {
           assert.equal(count(wait.result, 'ProgramHalted'), 0);
 
           const sent = await client.command('input OK');
-          assert.deepEqual(sent.result, []);
+          // The line signals channel F (device F1): the only events are that PEND write.
+          assert.deepEqual(sent.result.map((event) => event.type), ["RegisterWrite"]);
           const run = await client.command('step 1000');
           assert.deepEqual(bytesWritten(run.result, 5), [79, 75]);
           assert.equal(count(run.result, 'ProgramHalted'), 1);

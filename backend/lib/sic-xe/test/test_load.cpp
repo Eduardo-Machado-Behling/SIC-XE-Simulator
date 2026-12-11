@@ -3,6 +3,7 @@
 // only from here.
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <exception>
 #include <string>
 #include <vector>
@@ -193,7 +194,7 @@ TEST(instruction_table_matches_cpu) {
       std::printf("  (%s: table says executable=%d)\n", std::string(row.mnemonic).c_str(), row.executable);
     CHECK(unimplemented != row.executable);
   }
-  CHECK(bound == 59);  // every row but SVC
+  CHECK(bound == 60);  // every row (SVC too, since interrupts)
 }
 
 // ---------------------------------------------------------------------------
@@ -427,6 +428,890 @@ TEST(rd_and_wd_use_the_rightmost_byte_of_a) {
   m.arch.step(10);
   CHECK(Word::from_bytes(m.registerAccessor.read("A")).as_unsigned() == 0x0012E7);
   CHECK(bytesWritten(m.events.events_since(from), 0x05) == std::vector<int>{0xE7});
+}
+
+// ---------------------------------------------------------------------------
+// Attachable devices: a latch holds the last byte set (RD never waits), a clock reads 0.
+static std::string errorOf(const std::function<void()>& action) {
+  try { action(); } catch (const std::runtime_error& e) { return e.what(); }
+  return "";
+}
+
+TEST(latch_rd_returns_the_latest_value_without_waiting) {
+  Machine m;
+  std::string s = "P START 0\n LDA #0\n TD PAD\n RD PAD\n HALT\nPAD BYTE X'10'\n END P\n";
+  m.arch.load_file(s);
+  m.arch.attach_device(0x10, "latch");
+  m.arch.set_device(0x10, 0xA5);
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(10) == 4);
+  CHECK(countEvents(m.events.events_since(from), "InputRequested") == 0);
+  CHECK(Word::from_bytes(m.registerAccessor.read("A")).as_unsigned() == 0xA5);
+}
+
+TEST(latch_td_is_ready_and_wd_stores_the_rightmost_byte) {
+  Machine m;
+  std::string s = "P START 0\n +LDA #4660\n WD PAD\n HALT\nPAD BYTE X'10'\n END P\n";  // 0x001234
+  m.arch.load_file(s);
+  m.arch.attach_device(0x10, "latch");
+  m.arch.step(10);
+  const auto devices = m.arch.attached_devices();
+  CHECK(devices.size() == 1);
+  if (devices.size() == 1) CHECK(devices[0].device == 0x10 && devices[0].kind == "latch" && devices[0].value == 0x34);
+}
+
+TEST(clock_reads_zero_is_ready_and_ignores_writes) {
+  Machine m;
+  std::string s = "P START 0\n LDA #7\n RD CLK\n WD CLK\n HALT\nCLK BYTE X'20'\n END P\n";
+  m.arch.load_file(s);
+  m.arch.attach_device(0x20, "clock");
+  m.arch.step(10);
+  CHECK(Word::from_bytes(m.registerAccessor.read("A")).as_unsigned() == 0);   // RD loaded 0 into the rightmost byte
+  const auto devices = m.arch.attached_devices();
+  CHECK(devices.size() == 1 && devices[0].kind == "clock" && devices[0].value == 0);
+}
+
+TEST(unattached_device_keeps_its_error_and_detach_restores_it) {
+  Machine m;
+  std::string s = "P START 0\n RD PAD\nPAD BYTE X'10'\n END P\n";
+  m.arch.load_file(s);
+  CHECK(contains(errorOf([&] { m.arch.step(1); }), "device 10 is not connected"));
+  m.arch.attach_device(0x10, "latch");
+  m.arch.detach_device(0x10);
+  m.arch.reset();  // the failed RD advanced PC
+  CHECK(contains(errorOf([&] { m.arch.step(1); }), "device 10 is not connected"));
+}
+
+TEST(device_commands_report_their_errors) {
+  Machine m;
+  CHECK(errorOf([&] { m.arch.attach_device(0xF1, "latch"); }) == "device F1 and 05 are reserved for the terminal");
+  CHECK(errorOf([&] { m.arch.attach_device(0x05, "clock"); }) == "device F1 and 05 are reserved for the terminal");
+  CHECK(errorOf([&] { m.arch.attach_device(0x2a, "joystick"); }) == "device 2A cannot be attached as joystick");
+  m.arch.attach_device(0x2a, "latch");
+  CHECK(errorOf([&] { m.arch.attach_device(0x2A, "clock"); }) == "device 2A is already attached");
+  CHECK(errorOf([&] { m.arch.detach_device(0x30); }) == "device 30 is not attached");
+  CHECK(errorOf([&] { m.arch.set_device(0x30, 1); }) == "device 30 is not attached");
+  m.arch.attach_device(0x30, "clock");
+  CHECK(errorOf([&] { m.arch.set_device(0x30, 1); }) == "device 30 is a clock and has no value to set");
+}
+
+TEST(load_and_clear_detach_devices_but_reset_keeps_them) {
+  Machine m;
+  std::string s = "P START 0\n HALT\n END P\n";
+  m.arch.load_file(s);
+  m.arch.attach_device(0x10, "latch");
+  m.arch.set_device(0x10, 9);
+  m.arch.reset();
+  CHECK(m.arch.attached_devices().size() == 1);
+  std::string again = "P START 0\n HALT\n END P\n";
+  m.arch.load_file(again);
+  CHECK(m.arch.attached_devices().empty());
+  m.arch.attach_device(0x10, "latch");
+  m.arch.clear();
+  CHECK(m.arch.attached_devices().empty());
+}
+
+// Step back: undo one completed instruction, with its registers, memory, HALT and input.
+// Steps back one instruction the way Simulator::step_back does; returns the inverse writes.
+static nlohmann::json stepBack(Machine& m, std::size_t floor, bool& ok) {
+  nlohmann::json writes = nlohmann::json::array();
+  ok = m.events.undo_instruction(floor, writes);
+  if (ok) m.arch.instruction_undone();
+  return writes;
+}
+
+static std::uint32_t reg(Machine& m, const char* name) {
+  return Word::from_bytes(m.registerAccessor.read(name)).as_unsigned();
+}
+
+TEST(step_back_restores_registers_and_memory) {
+  Machine m;
+  std::string src = "PROG START 0\n LDA #5\n STA VAL\n HALT\nVAL WORD 7\n END PROG\n";
+  m.arch.load_file(src);
+  const std::size_t floor = m.events.cursor();
+  m.arch.step(2);
+  CHECK(memoryHex(m, 7, 3) == "000005");
+
+  bool ok = false;
+  const nlohmann::json writes = stepBack(m, floor, ok);
+  CHECK(ok);
+  CHECK(memoryHex(m, 7, 3) == "000007");
+  CHECK(reg(m, "A") == 5);
+  bool restored = false;
+  for (const auto& w : writes)
+    if (w["type"] == "MemoryWrite" && w["value"] == nlohmann::json::array({0, 0, 7})) restored = true;
+  CHECK(restored);
+
+  stepBack(m, floor, ok);
+  CHECK(ok);
+  CHECK(reg(m, "A") == 0);
+  CHECK(reg(m, "PC") == 0);
+
+  const std::size_t size = m.events.size();
+  stepBack(m, floor, ok);
+  CHECK(!ok);
+  CHECK(m.events.size() == size);
+}
+
+TEST(step_back_from_halt_runs_halt_again) {
+  Machine m;
+  std::string src = "PROG START 0\n LDA #5\n STA VAL\n HALT\nVAL WORD 7\n END PROG\n";
+  m.arch.load_file(src);
+  const std::size_t floor = m.events.cursor();
+  CHECK(m.arch.step(10) == 3);
+  bool ok = false;
+  stepBack(m, floor, ok);
+  CHECK(ok);
+  const std::size_t before = m.events.size();
+  CHECK(m.arch.step(10) == 1);
+  CHECK(countEvents(m.events.events_since(before), "ProgramHalted") == 1);
+}
+
+TEST(step_back_jump_restores_original_pc) {
+  Machine m;
+  std::string src = "PROG START 0\n J FAR\n RESW 1\nFAR HALT\n END PROG\n";
+  m.arch.load_file(src);
+  const std::size_t floor = m.events.cursor();
+  m.arch.step(1);
+  CHECK(reg(m, "PC") == 6);
+  bool ok = false;
+  stepBack(m, floor, ok);
+  CHECK(ok);
+  CHECK(reg(m, "PC") == 0);
+}
+
+TEST(step_back_over_rd_puts_input_back) {
+  Machine m; std::string s = ECHO; m.arch.load_file(s);
+  const std::size_t floor = m.events.cursor();
+  m.arch.provide_input({'A', 'B', 0x00});
+  CHECK(m.arch.step(6) == 6);                        // TD, JEQ, RD, COMP, JEQ, WD
+  bool ok = false;
+  for (int i = 0; i < 4; ++i) { stepBack(m, floor, ok); CHECK(ok); }   // WD, JEQ, COMP, RD
+  const std::size_t before = m.events.size();
+  CHECK(m.arch.step(1) == 1);                        // RD again
+  CHECK((reg(m, "A") & 0xFF) == 'A');                // the same byte, not 'B'
+  m.arch.step(3);                                    // COMP, JEQ, WD
+  CHECK(bytesWritten(m.events.events_since(before), 0x05) == std::vector<int>{'A'});
+}
+
+TEST(step_back_at_floor_after_reset) {
+  Machine m;
+  std::string src = "PROG START 0\n LDA #5\n STA VAL\n HALT\nVAL WORD 7\n END PROG\n";
+  m.arch.load_file(src);
+  m.arch.step(2);
+  m.arch.reset();
+  const std::size_t floor = m.events.cursor();
+  bool ok = true;
+  stepBack(m, floor, ok);
+  CHECK(!ok);
+}
+
+TEST(step_back_over_a_waiting_rd_undoes_the_instruction_before_it) {
+  Machine m; std::string s = ECHO; m.arch.load_file(s);
+  const std::size_t floor = m.events.cursor();
+  CHECK(m.arch.step(100) == 2);                      // TD, JEQ, then RD waits
+  bool ok = false;
+  stepBack(m, floor, ok);
+  CHECK(ok);
+  CHECK(reg(m, "PC") == 3);                          // back on the JEQ
+  CHECK(m.arch.step(1) == 1);
+}
+
+// ---------------------------------------------------------------------------
+// Breakpoints: a source line resolves to an address; a batch stops right before it.
+static const char* BP_PROGRAM =
+  "PROG START 0\n LDA #1\n ADD #2\n ADD #3\n HALT\n END PROG\n";   // lines 2..5 at 0, 3, 6, 9
+
+static std::vector<std::uint32_t> breakpointsAt(Machine& m, const std::string& file, std::vector<std::size_t> lines) {
+  return m.arch.set_breakpoints({{file, std::move(lines)}});
+}
+
+TEST(breakpoint_stops_before_its_line) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  CHECK(breakpointsAt(m, "", {4}) == std::vector<std::uint32_t>{6});
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(10) == 2);
+  const nlohmann::json ev = m.events.events_since(from);
+  CHECK(ev.back()["type"] == "BreakpointHit" || countEvents(ev, "BreakpointHit") == 1);
+  const nlohmann::json* hit = firstEvent(ev, "BreakpointHit");
+  CHECK(hit != nullptr && (*hit)["address"] == 6);
+  CHECK(reg(m, "PC") == 6);
+  CHECK(reg(m, "A") == 3);
+}
+
+TEST(breakpoint_continue_runs_it_first) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  breakpointsAt(m, "", {4});
+  m.arch.step(10);
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(10) == 2);                       // ADD #3, HALT
+  CHECK(reg(m, "A") == 6);
+  CHECK(countEvents(m.events.events_since(from), "BreakpointHit") == 0);
+}
+
+TEST(breakpoint_at_batch_boundary) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  breakpointsAt(m, "", {4});
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(2) == 2);                        // the batch ends right before the breakpoint
+  CHECK(countEvents(m.events.events_since(from), "BreakpointHit") == 1);
+  const std::size_t next = m.events.size();
+  CHECK(m.arch.step(1) == 1);                        // ADD #3 runs, no new hit
+  CHECK(countEvents(m.events.events_since(next), "BreakpointHit") == 0);
+  CHECK(reg(m, "A") == 6);
+}
+
+TEST(breakpoint_multi_line_spec_takes_lowest_address) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  CHECK(breakpointsAt(m, "", {3, 4, 5}) == std::vector<std::uint32_t>{3});
+}
+
+TEST(breakpoint_line_without_instruction) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  CHECK(breakpointsAt(m, "", {1, 6}).empty());
+  CHECK(m.arch.step(10) == 4);
+}
+
+TEST(breakpoint_follows_load_address) {
+  Machine m;
+  m.arch.load_files({{"p.asm", BP_PROGRAM}}, 0x1000);
+  CHECK(breakpointsAt(m, "p.asm", {4}) == std::vector<std::uint32_t>{0x1006});
+  m.arch.load_files({{"p.asm", BP_PROGRAM}}, 0);     // a reload resolves the stored spec again
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(10) == 2);
+  const nlohmann::json ev = m.events.events_since(from);
+  const nlohmann::json* hit = firstEvent(ev, "BreakpointHit");
+  CHECK(hit != nullptr && (*hit)["address"] == 6);
+}
+
+TEST(breakpoint_clear_keeps_specs_for_the_next_load) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  breakpointsAt(m, "", {4});
+  m.arch.clear();
+  m.arch.load_file(s);                               // load_file always names the file ""
+  CHECK(m.arch.step(10) == 2);
+}
+
+
+// ---------------------------------------------------------------------------
+// Interrupts, part 1: the status word layout and the internal registers.
+static std::vector<byte_t> bytesOf(Machine& m, const char* name) { return m.registerAccessor.read(name); }
+
+TEST(sw_after_load_is_supervisor_masked) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  CHECK(bytesOf(m, "SW") == (std::vector<byte_t>{0x80, 0x00, 0x00}));
+  m.arch.reset();
+  CHECK(bytesOf(m, "SW") == (std::vector<byte_t>{0x80, 0x00, 0x00}));
+  m.arch.clear();
+  CHECK(bytesOf(m, "SW") == (std::vector<byte_t>{0x80, 0x00, 0x00}));
+}
+
+TEST(cc_lives_in_bits_6_7) {
+  Machine m;
+  std::string s = "PROG START 0\n LDA #5\n COMP #5\n COMP #6\n COMP #4\n HALT\n END PROG\n";
+  m.arch.load_file(s);
+  m.arch.step(1);
+  CHECK(bytesOf(m, "SW") == (std::vector<byte_t>{0x80, 0x00, 0x00}));  // LDA does not touch CC
+  m.arch.step(1);
+  CHECK(bytesOf(m, "SW") == (std::vector<byte_t>{0x81, 0x00, 0x00}));  // =
+  m.arch.step(1);
+  CHECK(bytesOf(m, "SW") == (std::vector<byte_t>{0x80, 0x00, 0x00}));  // <
+  m.arch.step(1);
+  CHECK(bytesOf(m, "SW") == (std::vector<byte_t>{0x82, 0x00, 0x00}));  // >
+}
+
+TEST(cc_branches_still_work) {
+  Machine m;
+  std::string s = "PROG START 0\n LDA #1\n COMP #1\n JEQ E1\n LDA #99\nE1 COMP #2\n JLT L1\n LDA #99\n"
+                  "L1 COMP #0\n JGT G1\n LDA #99\nG1 HALT\n END PROG\n";
+  m.arch.load_file(s);
+  m.arch.step(100);
+  CHECK(reg(m, "A") == 1);
+}
+
+TEST(internal_registers_exist) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  int found = 0;
+  for (const auto& r : m.arch.info().registers) {
+    const std::string name = r.name;  // a const char*: compare as text
+    if (name == "TIMER" || name == "TICKS" || name == "PEND") {
+      ++found;
+      CHECK(r.type == RegisterType::INTERNAL);
+      CHECK(r.width == 3);
+      CHECK(reg(m, r.name) == 0);
+    }
+  }
+  CHECK(found == 3);
+}
+
+TEST(privileged_instructions_are_flagged) {
+  int privileged = 0;
+  for (const InstructionSpec& row : kInstructionTable) {
+    const bool wanted = row.mnemonic == "HIO" || row.mnemonic == "LPS" || row.mnemonic == "RD" || row.mnemonic == "SIO" ||
+                        row.mnemonic == "SSK" || row.mnemonic == "STI" || row.mnemonic == "STSW" || row.mnemonic == "TD" ||
+                        row.mnemonic == "TIO" || row.mnemonic == "WD";
+    CHECK(hasFlag(row.flags, InstructionFlags::Privileged) == wanted);
+    privileged += wanted;
+  }
+  CHECK(privileged == 10);
+}
+
+
+// ---------------------------------------------------------------------------
+// Interrupts, part 2: entry through Beck's work areas, LPS/STSW/SVC, program interrupts.
+// Work areas: I at 0x100, II at 0x130, III at 0x160, IV at 0x190; new SW +0, new PC +3, old SW +6,
+// old PC +9, then A X L B S T F. Handlers live at 0x200 and up, the main program below 0x100.
+static std::vector<nlohmann::json> interruptsIn(const nlohmann::json& events) {
+  std::vector<nlohmann::json> taken;
+  for (const auto& event : events) if (event["type"] == "InterruptTaken") taken.push_back(event);
+  return taken;
+}
+
+static std::string runToHalt(Machine& m, std::size_t limit = 200) {
+  try { m.arch.step(limit); } catch (const std::exception& e) { return e.what(); }
+  return "";
+}
+
+TEST(svc_enters_and_lps_returns) {
+  Machine m;
+  std::string s = R"(PROG START 0
+ LPS ENAB
+NEXT LDA #5
+ SVC 3
+AFTER HALT
+ENAB WORD 0x80F000
+ WORD NEXT
+ RESB 24
+ ORG 0x100
+ WORD 0x800000
+ WORD HANDLER
+ ORG 0x200
+HANDLER LDA 0x106
+ AND #255
+ STA ICW
+ LPS 0x106
+ICW WORD 0
+ END PROG
+)";
+  m.arch.load_file(s);
+  const std::size_t from = m.events.size();
+  CHECK(runToHalt(m).empty());
+  const nlohmann::json ev = m.events.events_since(from);
+  CHECK(countEvents(ev, "ProgramHalted") == 1);
+  CHECK(memoryHex(m, 0x20C, 3) == "000003");         // ICW, after the four instructions of HANDLER
+  CHECK(reg(m, "A") == 5);
+  const auto taken = interruptsIn(ev);
+  CHECK(taken.size() == 1);
+  if (taken.size() == 1) {
+    CHECK(taken[0]["class"] == 1 && taken[0]["icode"] == 3);
+    CHECK(taken[0]["to"] == 0x200);
+  }
+  CHECK(memoryHex(m, 0x109, 3) == "000008");         // the old PC: the address of HALT after SVC
+  CHECK(memoryHex(m, 0x106, 3) == "80F003");         // the old SW, ICODE set
+  CHECK(reg(m, "PEND") == 0);
+}
+
+TEST(svc_masked_stays_pending) {
+  Machine m;
+  std::string s = R"(PROG START 0
+ SVC 3
+ LPS ENAB
+AFTER HALT
+ENAB WORD 0x808000
+ WORD AFTER
+ RESB 24
+ ORG 0x100
+ WORD 0x800000
+ WORD HANDLER
+ ORG 0x200
+HANDLER LPS 0x106
+ END PROG
+)";
+  m.arch.load_file(s);
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(1) == 1);                        // SVC with class I masked: no entry
+  CHECK((reg(m, "PEND") & 1) == 1);
+  CHECK(interruptsIn(m.events.events_since(from)).empty());
+  CHECK(runToHalt(m).empty());                       // LPS unmasks it: taken at that boundary
+  const auto taken = interruptsIn(m.events.events_since(from));
+  CHECK(taken.size() == 1);
+  CHECK(reg(m, "PEND") == 0);
+}
+
+TEST(privileged_in_user_mode) {
+  const char* program = R"(PROG START 0
+ LPS ENAB
+NEXT RD DEV
+AFTER HALT
+DEV BYTE X'F1'
+ENAB WORD 0x004000
+ WORD NEXT
+ RESB 24
+ ORG 0x130
+ WORD 0x800000
+ WORD HANDLER
+ ORG 0x200
+HANDLER LDA 0x136
+ AND #255
+ STA ICW
+ HALT
+ICW WORD 0
+ END PROG
+)";
+  Machine m; std::string s = program; m.arch.load_file(s);
+  const std::size_t from = m.events.size();
+  CHECK(runToHalt(m).empty());
+  const auto taken = interruptsIn(m.events.events_since(from));
+  CHECK(taken.size() == 1);
+  if (taken.size() == 1) CHECK(taken[0]["class"] == 2 && taken[0]["icode"] == 1);
+  CHECK(memoryHex(m, 0x139, 3) == "000006");         // the old PC: after the RD
+  CHECK(memoryHex(m, 0x20A, 3) == "000001");         // ICODE 01 stored
+
+  // With class II masked the run stops, as an error, and SW is untouched.
+  Machine masked;
+  std::string t = program;
+  const std::size_t pos = t.find("0x004000");
+  t.replace(pos, 8, "0x000000");
+  masked.arch.load_file(t);
+  CHECK(contains(runToHalt(masked), "privileged instruction in user mode"));
+  CHECK(bytesOf(masked, "SW") == (std::vector<byte_t>{0x00, 0x00, 0x00}));
+}
+
+TEST(illegal_opcode_saves_its_own_address) {
+  const char* program = R"(PROG START 0
+ LPS ENAB
+NEXT BYTE X'8C'
+ BYTE 0
+ BYTE 0
+ HALT
+ENAB WORD 0x804000
+ WORD NEXT
+ RESB 24
+ ORG 0x130
+ WORD 0x800000
+ WORD HANDLER
+ ORG 0x200
+HANDLER LDA 0x136
+ AND #255
+ STA ICW
+ HALT
+ICW WORD 0
+ END PROG
+)";
+  Machine m; std::string s = program; m.arch.load_file(s);
+  const std::size_t from = m.events.size();
+  CHECK(runToHalt(m).empty());
+  const auto taken = interruptsIn(m.events.events_since(from));
+  CHECK(taken.size() == 1);
+  if (taken.size() == 1) CHECK(taken[0]["class"] == 2 && taken[0]["icode"] == 0);
+  CHECK(memoryHex(m, 0x139, 3) == "000003");         // the faulting instruction itself
+
+  Machine masked;
+  std::string t = program;
+  t.replace(t.find("0x804000"), 8, "0x800000");
+  masked.arch.load_file(t);
+  CHECK(contains(runToHalt(masked), "Unknown opcode"));
+}
+
+TEST(division_by_zero_code_04) {
+  const char* program = R"(PROG START 0
+ LPS ENAB
+NEXT LDA #7
+ DIV #0
+ HALT
+ENAB WORD 0x804000
+ WORD NEXT
+ RESB 24
+ ORG 0x130
+ WORD 0x800000
+ WORD HANDLER
+ ORG 0x200
+HANDLER LDS 0x136
+ HALT
+ END PROG
+)";
+  Machine m; std::string s = program; m.arch.load_file(s);
+  const std::size_t from = m.events.size();
+  CHECK(runToHalt(m).empty());
+  const auto taken = interruptsIn(m.events.events_since(from));
+  CHECK(taken.size() == 1);
+  if (taken.size() == 1) CHECK(taken[0]["class"] == 2 && taken[0]["icode"] == 4);
+  CHECK((reg(m, "S") & 0xFF) == 4);
+  CHECK(reg(m, "A") == 7);                           // DIV changed nothing
+
+  Machine masked;
+  std::string t = program;
+  t.replace(t.find("0x804000"), 8, "0x800000");
+  masked.arch.load_file(t);
+  CHECK(contains(runToHalt(masked), "division by zero"));
+}
+
+TEST(two_io_channels_lowest_first) {
+  Machine m;
+  std::string s = R"(PROG START 0
+ LPS ENAB
+NEXT LDA #1
+ HALT
+ENAB WORD 0x801000
+ WORD NEXT
+ RESB 24
+ ORG 0x190
+ WORD 0x800000
+ WORD HAND
+ ORG 0x200
+HAND LDA SEQ
+ MUL #16
+ STA SEQ
+ LDA 0x196
+ AND #255
+ ADD SEQ
+ STA SEQ
+ LPS 0x196
+SEQ WORD 0
+ END PROG
+)";
+  m.arch.load_file(s);
+  m.arch.raise_io(0x20);
+  m.arch.raise_io(0x10);
+  m.arch.raise_io(0x25);                             // the same channel again: it coalesces
+  CHECK(reg(m, "PEND") == 0x600);                    // channels 1 and 2
+  const std::size_t from = m.events.size();
+  CHECK(runToHalt(m).empty());
+  const auto taken = interruptsIn(m.events.events_since(from));
+  CHECK(taken.size() == 2);
+  if (taken.size() == 2) CHECK(taken[0]["icode"] == 1 && taken[1]["icode"] == 2 && taken[0]["class"] == 4);
+  CHECK(memoryHex(m, 0x200 + 8 * 3, 3) == "000012");
+  CHECK(reg(m, "PEND") == 0);
+  CHECK(reg(m, "A") == 1);
+}
+
+
+// ---------------------------------------------------------------------------
+// Interrupts, part 3: the interval timer, IDLE and device signals.
+static int executedBeforeInterrupt(const nlohmann::json& events, const char* afterMnemonic) {
+  bool started = false;
+  int count = 0;
+  for (const auto& event : events) {
+    if (event["type"] == "InstructionExecuted" && !event["instruction"].is_null() &&
+        event["instruction"]["mnemonic"] == afterMnemonic) { started = true; count = 0; continue; }
+    if (started && event["type"] == "InstructionExecuted") ++count;
+    if (started && event["type"] == "InterruptTaken") return count;
+  }
+  return -1;
+}
+
+static const char* TIMER_PROGRAM = R"(PROG START 0
+ LPS ENAB
+NEXT STI T3
+ LDA #1
+ LDA #2
+ LDA #3
+ LDA #4
+ LDA #5
+ LDA #6
+ LDA #7
+ HALT
+T3 WORD 3
+ENAB WORD 0x802000
+ WORD NEXT
+ RESB 24
+ ORG 0x160
+ WORD 0x800000
+ WORD HAND
+ ORG 0x200
+HAND HALT
+ END PROG
+)";
+
+TEST(timer_counts_instructions_with_base) {
+  for (int base : {1, 2}) {
+    Machine m; std::string s = TIMER_PROGRAM; m.arch.load_file(s);
+    m.arch.set_timer_base(base);
+    const std::size_t from = m.events.size();
+    CHECK(runToHalt(m).empty());
+    const nlohmann::json ev = m.events.events_since(from);
+    CHECK(executedBeforeInterrupt(ev, "STI") == 3 * base);   // STI itself does not tick
+    CHECK(reg(m, "A") == static_cast<std::uint32_t>(3 * base));
+    const auto taken = interruptsIn(ev);
+    CHECK(taken.size() == 1 && taken[0]["class"] == 3 && taken[0]["icode"] == 0);
+    CHECK(reg(m, "TIMER") == 0);
+    CHECK(reg(m, "TICKS") == 0);
+    CHECK(reg(m, "PEND") == 0);
+  }
+}
+
+TEST(timer_stops_while_idle) {
+  Machine m;
+  std::string s = R"(PROG START 0
+ STI T9
+ LPS ENAB
+T9 WORD 9
+ENAB WORD 0xC01000
+ WORD T9
+ RESB 24
+ END PROG
+)";
+  m.arch.load_file(s);
+  CHECK(m.arch.step(2) == 2);                        // STI, LPS: now idle
+  const std::uint32_t timer = reg(m, "TIMER");
+  CHECK(timer > 0);
+  for (int i = 0; i < 5; ++i) CHECK(m.arch.step(10) == 0);
+  CHECK(reg(m, "TIMER") == timer);
+}
+
+TEST(nested_timer_inside_io_like_fig_6_6) {
+  Machine m;
+  std::string s = R"(PROG START 0
+ LPS ENAB
+NEXT LDA #11
+ LDX #22
+ LDS #33
+ LDT #44
+ COMP #11
+ HALT
+ENAB WORD 0x801000
+ WORD NEXT
+ RESB 24
+ ORG 0x160
+ WORD 0x800000
+ WORD TMH
+ ORG 0x190
+ WORD 0x802000
+ WORD IOH
+ ORG 0x200
+IOH LDA #77
+ LDX #88
+ COMP #0
+ STI ONE
+ LDS #5
+ LDT #6
+ LPS 0x196
+ONE WORD 1
+ ORG 0x300
+TMH LDA #99
+ LPS 0x166
+ END PROG
+)";
+  m.arch.load_file(s);
+  CHECK(m.arch.step(6) == 6);                        // LPS, LDA, LDX, LDS, LDT, COMP
+  const std::uint32_t swBefore = reg(m, "SW") & ~0xFFu;
+  CHECK(((reg(m, "SW") >> 16) & 3) == 1);                    // CC '='
+  m.arch.raise_io(0x10);
+  const std::size_t from = m.events.size();
+  CHECK(runToHalt(m).empty());
+  const auto taken = interruptsIn(m.events.events_since(from));
+  CHECK(taken.size() == 2);
+  if (taken.size() == 2) CHECK(taken[0]["class"] == 4 && taken[1]["class"] == 3);
+  CHECK(reg(m, "A") == 11 && reg(m, "X") == 22 && reg(m, "S") == 33 && reg(m, "T") == 44);
+  CHECK((reg(m, "SW") & ~0xFFu) == swBefore);
+  CHECK(((reg(m, "SW") >> 16) & 3) == 1);
+  CHECK(reg(m, "PEND") == 0);
+}
+
+static const char* IDLE_PROGRAM = R"(PROG START 0
+ LPS ENAB
+NEXT HALT
+ENAB WORD 0xC01000
+ WORD NEXT
+ RESB 24
+ ORG 0x190
+ WORD 0x800000
+ WORD HAND
+ ORG 0x200
+HAND HALT
+ END PROG
+)";
+
+TEST(idle_wakes_on_io) {
+  Machine m; std::string s = IDLE_PROGRAM; m.arch.load_file(s);
+  CHECK(m.arch.step(1) == 1);                        // LPS: idle from now on
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(10) == 0);
+  CHECK(countEvents(m.events.events_since(from), "CpuIdle") == 1);
+  const std::size_t polled = m.events.size();
+  CHECK(m.arch.step(10) == 0);                       // still idle: nothing new to say
+  CHECK(countEvents(m.events.events_since(polled), "CpuIdle") == 0);
+
+  m.arch.raise_io(0x10);
+  const std::size_t wake = m.events.size();
+  CHECK(m.arch.step(10) == 1);                       // the handler's HALT
+  const nlohmann::json ev = m.events.events_since(wake);
+  CHECK(interruptsIn(ev).size() == 1);
+  CHECK(countEvents(ev, "ProgramHalted") == 1);
+  CHECK((reg(m, "SW") & interrupts::SW_IDLE) == 0);
+}
+
+TEST(idle_with_io_masked_stops) {
+  Machine m;
+  std::string s = IDLE_PROGRAM;
+  s.replace(s.find("0xC01000"), 8, "0xC00000");
+  m.arch.load_file(s);
+  CHECK(m.arch.step(1) == 1);
+  CHECK(contains(runToHalt(m, 10), "CPU idle with I/O interrupts masked"));
+}
+
+TEST(raise_io_reports_the_pending_set) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  CHECK(m.arch.raise_io(0x10) == 0x200);
+  CHECK(m.arch.raise_io(0xF1) == (0x200u | 0x800000u));
+  CHECK(m.arch.raise_io(0x12) == (0x200u | 0x800000u));  // the same channel coalesces
+}
+
+
+// ---------------------------------------------------------------------------
+// Interrupts, part 4: Step Back and breakpoints across interrupt entries.
+static const char* IO_PROGRAM = R"(PROG START 0
+ LPS ENAB
+NEXT LDA #1
+ LDA #2
+ HALT
+ENAB WORD 0x801000
+ WORD NEXT
+ RESB 24
+ ORG 0x190
+ WORD 0x800000
+ WORD HAND
+ ORG 0x200
+HAND LDA #9
+ HALT
+ END PROG
+)";
+
+TEST(step_back_undoes_entry_with_instruction) {
+  Machine m;
+  std::string s = R"(PROG START 0
+ LPS ENAB
+NEXT LDA #5
+ SVC 3
+AFTER HALT
+ENAB WORD 0x80F000
+ WORD NEXT
+ RESB 24
+ ORG 0x100
+ WORD 0x800000
+ WORD HANDLER
+ ORG 0x200
+HANDLER LPS 0x106
+ END PROG
+)";
+  m.arch.load_file(s);
+  const std::size_t floor = m.events.cursor();
+  CHECK(m.arch.step(2) == 2);                        // LPS, LDA
+  const auto swBefore = bytesOf(m, "SW");
+  const auto pcBefore = reg(m, "PC");
+  const auto workArea = memoryHex(m, 0x106, 30);
+  CHECK(m.arch.step(1) == 1);                        // SVC, and the entry that follows it
+  CHECK(reg(m, "PC") == 0x200);
+  CHECK(memoryHex(m, 0x106, 30) != workArea);        // the old SW, PC and registers are stored
+
+  bool ok = false;
+  stepBack(m, floor, ok);                            // undoes the SVC and its entry together
+  CHECK(ok);
+  CHECK(bytesOf(m, "SW") == swBefore);
+  CHECK(reg(m, "PC") == pcBefore);
+  CHECK(reg(m, "A") == 5);
+  CHECK(memoryHex(m, 0x106, 30) == workArea);
+  CHECK(reg(m, "PEND") == 0);
+
+  CHECK(m.arch.step(1) == 1);                        // the SVC runs and is taken again
+  CHECK(reg(m, "PC") == 0x200);
+}
+
+TEST(step_back_keeps_external_signal) {
+  Machine m; std::string s = IO_PROGRAM; m.arch.load_file(s);
+  const std::size_t floor = m.events.cursor();
+  CHECK(m.arch.step(2) == 2);                        // LPS (class IV unmasked), LDA #1
+  m.arch.raise_io(0x10);
+  bool ok = false;
+  stepBack(m, floor, ok);                            // undoes LDA #1, and the raise with it...
+  CHECK(ok);
+  CHECK(reg(m, "A") == 0);
+  CHECK(reg(m, "PEND") == 0x200);                    // ...but the signal is still pending
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(1) == 0);                        // the entry only
+  CHECK(interruptsIn(m.events.events_since(from)).size() == 1);
+  CHECK(reg(m, "PC") == 0x200);
+  CHECK(reg(m, "PEND") == 0);
+}
+
+TEST(step_back_over_a_signal_raised_before_the_instruction_keeps_it_undone) {
+  Machine m; std::string s = IO_PROGRAM; m.arch.load_file(s);
+  const std::size_t floor = m.events.cursor();
+  CHECK(m.arch.step(1) == 1);                        // LPS
+  m.arch.raise_io(0x10);                             // raised before LDA #1: the entry comes first
+  CHECK(m.arch.step(1) == 0);                        // entry
+  CHECK(m.arch.step(1) == 1);                        // the handler's LDA #9
+  bool ok = false;
+  stepBack(m, floor, ok);                            // undo LDA #9
+  CHECK(ok);
+  CHECK(reg(m, "PC") == 0x200);
+  CHECK(reg(m, "PEND") == 0);                        // the entry consumed the signal, still consumed
+}
+
+// Source lines of IO_PROGRAM: HAND is line 13.
+TEST(breakpoint_on_handler_first_line) {
+  Machine m; std::string s = IO_PROGRAM; m.arch.load_file(s);
+  CHECK(breakpointsAt(m, "", {13}) == std::vector<std::uint32_t>{0x200});
+  CHECK(m.arch.step(1) == 1);                        // LPS
+  m.arch.raise_io(0x10);
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(10) == 0);                       // the entry, then the breakpoint on the handler
+  const nlohmann::json ev = m.events.events_since(from);
+  CHECK(interruptsIn(ev).size() == 1);
+  const nlohmann::json* hit = firstEvent(ev, "BreakpointHit");
+  CHECK(hit != nullptr && (*hit)["address"] == 0x200);
+  CHECK(m.arch.step(10) == 2);                       // continuing runs the handler
+}
+
+TEST(single_step_takes_only_the_entry) {
+  Machine m; std::string s = IO_PROGRAM; m.arch.load_file(s);
+  CHECK(m.arch.step(1) == 1);                        // LPS
+  m.arch.raise_io(0x10);
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(1) == 0);
+  const nlohmann::json ev = m.events.events_since(from);
+  CHECK(interruptsIn(ev).size() == 1);
+  CHECK(countEvents(ev, "InstructionExecuted") == 0);
+  CHECK(reg(m, "PC") == 0x200);
+  const nlohmann::json* preview = nullptr;
+  for (const auto& event : ev) if (event["type"] == "InstructionFetched") preview = &event;
+  CHECK(preview != nullptr && (*preview)["address"] == 0x200 && (*preview)["preview"] == true);
+}
+
+// ---------------------------------------------------------------------------
+// Channel F means "device F1 has unread input": an RD that empties the queue clears its PEND bit.
+static const char* READ_F1 = "P START 0\n RD IN\n RD IN\n HALT\nIN BYTE X'F1'\n END P\n";
+
+TEST(rd_that_empties_the_f1_queue_clears_channel_f) {
+  Machine m; std::string s = READ_F1; m.arch.load_file(s);
+  m.arch.provide_input({'A'});
+  m.arch.raise_io(0xF1);
+  m.arch.raise_io(0x10);                                        // another channel: not F1's business
+  CHECK(Word::from_bytes(m.registerAccessor.read("PEND")).as_unsigned() == (0x800000u | 0x200u));
+  CHECK(m.arch.step(1) == 1);                                   // the RD takes the last byte
+  CHECK(Word::from_bytes(m.registerAccessor.read("PEND")).as_unsigned() == 0x200u);
+}
+
+TEST(rd_that_leaves_input_keeps_channel_f) {
+  Machine m; std::string s = READ_F1; m.arch.load_file(s);
+  m.arch.provide_input({'A', 'B'});
+  m.arch.raise_io(0xF1);
+  m.arch.step(1);                                               // one byte is left
+  CHECK(Word::from_bytes(m.registerAccessor.read("PEND")).as_unsigned() == 0x800000u);
+  m.arch.step(1);
+  CHECK(Word::from_bytes(m.registerAccessor.read("PEND")).as_unsigned() == 0u);
+}
+
+TEST(step_back_over_the_rd_that_cleared_channel_f_sets_it_again) {
+  Machine m; std::string s = READ_F1; m.arch.load_file(s);
+  m.arch.provide_input({'A'});
+  m.arch.raise_io(0xF1);
+  const std::size_t floor = m.events.cursor();
+  m.arch.step(1);
+  bool ok = false;
+  stepBack(m, floor, ok);
+  CHECK(ok);
+  CHECK(Word::from_bytes(m.registerAccessor.read("PEND")).as_unsigned() == 0x800000u);
 }
 
 int main(int argc, char** argv) {

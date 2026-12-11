@@ -1,6 +1,8 @@
 import { LoadProjectResponse, SimulatorTransport } from "@/lib/transport/SimulatorTransport";
 import { WebTransport } from "@/lib/transport/WebTransport";
 import { ExecutionEvent } from "@/lib/simulator/ExecutionEvent";
+import { expandStepBack } from "@/lib/simulator/stepBack";
+import type { BreakpointSpec } from "@/lib/simulator/breakpoints";
 import { RegisterState } from "@/components/RegisterTable";
 import { Dispatch, SetStateAction } from "react";
 import { simulatorBaseUrl } from "@/lib/transport/urls";
@@ -22,6 +24,26 @@ export class Simulator {
     }
     public async input(text: string): Promise<ExecutionEvent[]> {
         return this.transport!.input(text);
+    }
+    /** `device <args>`: attach, detach or set a device; answers the attached list. */
+    public async device(args: string): Promise<unknown> {
+        return this.transport!.device(args);
+    }
+    /** Writes bytes into memory (`poke`), answering the MemoryWrite events. */
+    public async poke(address: number, bytes: number[]): Promise<ExecutionEvent[]> {
+        return this.transport!.poke(address, bytes);
+    }
+    public async stepBack(): Promise<ExecutionEvent[]> {
+        return expandStepBack(await this.transport!.stepBack());
+    }
+    public async setBreakpoints(specs: BreakpointSpec[]): Promise<number[]> {
+        return this.transport!.setBreakpoints(specs);
+    }
+    public async interrupt(device: number): Promise<{ pending: number; events: ExecutionEvent[] }> {
+        return this.transport!.interrupt(device);
+    }
+    public async timerBase(instructions: number): Promise<ExecutionEvent[]> {
+        return this.transport!.timerBase(instructions);
     }
     public async reset(): Promise<ExecutionEvent[]> {
         return this.transport!.reset();
@@ -89,8 +111,8 @@ export class Simulator {
         return this.transport!.loadFile(file)
     }
 
-    public loadFiles(files: string[], loadAddress: number): Promise<ExecutionEvent[]> {
-        return this.transport!.loadFiles(files, loadAddress);
+    public loadFiles(files: string[], loadAddress: number, relocateInLinker = false): Promise<ExecutionEvent[]> {
+        return this.transport!.loadFiles(files, loadAddress, relocateInLinker);
     }
 
     private constructor() {

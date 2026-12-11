@@ -2,7 +2,8 @@ export type Endianness = "big" | "little";
 
 export type RegisterType =
     | "general_purpose"
-    | "special_purpose";
+    | "special_purpose"
+    | "internal";
 
 export interface MemoryDescription {
     address_space_size: number;

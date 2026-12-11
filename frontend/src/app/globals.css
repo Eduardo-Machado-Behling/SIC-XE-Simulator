@@ -111,6 +111,12 @@ body {
   background: transparent !important;
 }
 
+/* Breakpoint dot (breakpoints.ts): a 10px circle centred in the glyph margin cell. */
+.monaco-editor .glyph-margin .sicxe-breakpoint-glyph {
+  background: radial-gradient(circle at center, #ef4444 0 5px, transparent 5.5px) !important;
+  cursor: pointer;
+}
+
 /* Macro expansion bands (macroBands.ts): a top-level call line in the source
    and its block in MASMAPRG.ASM share a colour. Translucent fills keep the
    zinc theme readable; the gutter stripe carries the colour at full strength. */

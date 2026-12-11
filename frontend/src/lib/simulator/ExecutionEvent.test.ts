@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
     macroReportFromEvents,
     normalizeExecutionEvent,
+    literalsFromEvents,
     normalizeExecutionEvents,
     symbolsFromEvents,
 } from "@/lib/simulator/ExecutionEvent";
@@ -16,14 +17,39 @@ describe("ProgramAssembled events", () => {
 
         expect(event).toEqual({
             type: "ProgramAssembled",
-            details: { symbols: [{ name: "FIRST", value: 4096 }] },
+            details: { symbols: [{ name: "FIRST", value: 4096 }], literals: [] },
         });
+    });
+
+    it("read a missing literal table as empty and keep a well-formed one", () => {
+        const literal = { name: "=C'EOF'", value: "454F46", length: 3, address: 3, section: "P", file: "a.asm" };
+        const literals = (value: unknown) => {
+            const event = normalizeExecutionEvent({ type: "ProgramAssembled", details: { symbols: [], literals: value } });
+            return event.type === "ProgramAssembled" ? event.details.literals : null;
+        };
+        expect(literals(undefined)).toEqual([]);
+        expect(literals([literal])).toEqual([literal]);
+        // A malformed row is dropped, the good ones stay.
+        expect(literals([literal, { name: 7 }, { ...literal, address: "3" }, null])).toEqual([literal]);
+        expect(literals("none")).toEqual([]);
     });
 
     it("are rejected when a symbol is malformed", () => {
         expect(() => normalizeExecutionEvent(assembled([{ name: "FIRST" }]))).toThrow(TypeError);
         expect(() => normalizeExecutionEvent(assembled([{ name: 7, value: 1 }]))).toThrow(TypeError);
         expect(() => normalizeExecutionEvent(assembled("FIRST"))).toThrow(TypeError);
+    });
+});
+
+describe("literalsFromEvents", () => {
+    it("returns the literal table of the last assembly, and null when there was none", () => {
+        const literal = { name: "=X'05'", value: "05", length: 1, address: 9, section: "P", file: "a.asm" };
+        const events = normalizeExecutionEvents([
+            { type: "ProgramAssembled", details: { symbols: [], literals: [{ ...literal, address: 1 }] } },
+            { type: "ProgramAssembled", details: { symbols: [], literals: [literal] } },
+        ]);
+        expect(literalsFromEvents(events)).toEqual([literal]);
+        expect(literalsFromEvents(normalizeExecutionEvents([{ type: "ProgramCleared" }]))).toBeNull();
     });
 });
 
@@ -104,5 +130,54 @@ describe("ProgramHalted, InputRequested and DeviceWrite events", () => {
         expect(() => normalizeExecutionEvent({ type: "DeviceWrite", device: 5 })).toThrow(TypeError);
         expect(() => normalizeExecutionEvent({ type: "DeviceWrite", device: 256, byte: 1 })).toThrow(TypeError);
         expect(() => normalizeExecutionEvent({ type: "InputRequested", device: "F1" })).toThrow(TypeError);
+    });
+});
+
+describe("StepBack events", () => {
+    it("are accepted with their writes normalized", () => {
+        const event = normalizeExecutionEvent({
+            type: "StepBack",
+            writes: [{ type: "RegisterWrite", name: "A", value: [0, 0, 0], old_value: [0, 0, 5] }],
+        });
+
+        expect(event).toEqual({
+            type: "StepBack",
+            writes: [{
+                type: "RegisterWrite", name: "A", bytes: [0, 0, 0], value: 0, old_bytes: [0, 0, 5], old_value: 5,
+            }],
+        });
+    });
+
+    it("are rejected without a writes array or with an unknown write", () => {
+        expect(() => normalizeExecutionEvent({ type: "StepBack" })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "StepBack", writes: [{ type: "Nope" }] })).toThrow(TypeError);
+    });
+});
+
+describe("BreakpointHit events", () => {
+    it("are accepted with their address", () => {
+        expect(normalizeExecutionEvent({ type: "BreakpointHit", address: 6 })).toEqual({ type: "BreakpointHit", address: 6 });
+    });
+
+    it("are rejected without a valid address", () => {
+        expect(() => normalizeExecutionEvent({ type: "BreakpointHit" })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "BreakpointHit", address: -1 })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "BreakpointHit", address: "6" })).toThrow(TypeError);
+    });
+});
+
+describe("InterruptTaken and CpuIdle events", () => {
+    it("are accepted", () => {
+        expect(normalizeExecutionEvent({ type: "InterruptTaken", class: 4, icode: 15, from: 4, to: 1024 })).toEqual({
+            type: "InterruptTaken", class: 4, icode: 15, from: 4, to: 1024,
+        });
+        expect(normalizeExecutionEvent({ type: "CpuIdle" })).toEqual({ type: "CpuIdle" });
+    });
+
+    it("are rejected when a field is missing or out of range", () => {
+        expect(() => normalizeExecutionEvent({ type: "InterruptTaken", class: 5, icode: 0, from: 0, to: 0 })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "InterruptTaken", class: 1, icode: 256, from: 0, to: 0 })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "InterruptTaken", class: 1, icode: 0, from: -1, to: 0 })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "InterruptTaken", class: 1, icode: 0, from: 0 })).toThrow(TypeError);
     });
 });

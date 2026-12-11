@@ -335,6 +335,32 @@ TEST(literal_immediate_survives_expansion) {   // Review Focus 1
   CHECK((outputLines(r, LineKind::Expanded) == std::vector<std::string>{"LDA #1", "LDA #3", "LDA @3"}));
 }
 
+TEST(concatenation_prefix) {   // T7: text before a parameter, X.ID
+  auto r = MacroProcessor().process(
+      "        MCDEFN\n        CAT ID\n        LDA X.ID\n        STA TAB.ID\n        MCEND\n        CAT K\n");
+  CHECK(r.ok());
+  CHECK((outputLines(r, LineKind::Expanded) == std::vector<std::string>{"LDA XK", "STA TABK"}));
+}
+
+TEST(concatenation_suffix) {   // T7: Beck's -> after a parameter
+  auto r = MacroProcessor().process(
+      "        MCDEFN\n        CAT ID,P,Q\n        LDA ID->A\n        STA .ID->1\n        ADD P->Q\n"
+      "        SUB ID->\n        MCEND\n        CAT K,A,B\n");
+  CHECK(r.ok());
+  CHECK((outputLines(r, LineKind::Expanded) == std::vector<std::string>{"LDA KA", "STA K1", "ADD AB", "SUB K"}));
+  CHECK((display(r.definitions[0]) == std::vector<std::string>{"CAT ID,P,Q", "LDA #1->A", "STA #1->1",
+        "ADD #2->#3", "SUB #1", "MCEND"}));
+}
+
+TEST(concatenation_arrow_elsewhere_is_text) {   // T7: -> not right after a parameter
+  auto r = MacroProcessor().process(
+      "        MCDEFN\n        CAT ID\n        LDA X->Y\n        LDA ID ->A\n        BYTE C'ID->A'\n"
+      "        CLEAR $A->B\n        LDA ID ; ID->A\n        MCEND\n        CAT K\n");
+  CHECK(r.ok());
+  CHECK((outputLines(r, LineKind::Expanded) == std::vector<std::string>{
+        "LDA X->Y", "LDA K ->A", "BYTE C'ID->A'", "CLEAR $A->B", "LDA K ; ID->A"}));
+}
+
 TEST(case_insensitive_call) {   // Review Focus 3
   auto r = MacroProcessor().process("MCDEFN\nSOMA X,Y,Z\n        LDA X\n        ADD Y\n        STA Z\nMCEND\n"
                                     "        soma 1,2,3\n        soma z=3,x=1,y=2\n");
@@ -447,6 +473,18 @@ TEST(exercise2_nested_definition_keywords) {   // SOLUCAO_MACRO2 ex.2, column 1 
   CHECK(inner->originSerial == 1);
   CHECK((display(*inner) == std::vector<std::string>{"INNER A=,C=", "LOAD #1", "MULT #2", "MULT @4",
         "STORE *+4", "BR *+3", "SPACE", "LOAD BRAVO", "MULT BRAVO", "SUB *-5", "MCEND"}));
+}
+
+TEST(concatenation_in_nested_definition) {   // T7: outer and inner formals joined inside a nested body
+  auto r = MacroProcessor().process(
+      "        MCDEFN\n        OUTER P\n        MCDEFN\n        INNER Q\n        LDA P->X\n        STA Q->1\n"
+      "        MCEND\n        MCEND\n        OUTER K\n        INNER Z\n");
+  CHECK(r.ok());
+  CHECK((outputLines(r, LineKind::Expanded) == std::vector<std::string>{"LDA KX", "STA Z1"}));
+  const MacroDefinition* inner = activeDefinition(r, "INNER");
+  CHECK(inner != nullptr);
+  if (!inner) return;
+  CHECK((display(*inner) == std::vector<std::string>{"INNER Q", "LDA KX", "STA #1->1", "MCEND"}));
 }
 
 // Figure 4.12, lines 1-10.

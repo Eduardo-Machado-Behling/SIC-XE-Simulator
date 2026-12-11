@@ -41,6 +41,9 @@ struct Statement {
   int reg1 = -1, reg2 = -1;
   std::vector<DataItem> items;                 // BYTE / WORD
   std::vector<std::pair<std::string, int>> names;  // EXTDEF / EXTREF: symbol, 1-based column
+  std::string literalText;                     // memory operand =C'..' / =X'..', normalized; else empty
+  std::vector<byte_t> literalBytes;            // its bytes
+  bool literalPool = false;                    // a synthetic BYTE the assembler adds at a literal pool
 
   // ---- filled in by the passes ---------------------------------------------
   int section = 0;                             // index of the control section it belongs to
@@ -49,6 +52,9 @@ struct Statement {
   std::vector<byte_t> bytes;
   bool valid = true;                           // false once any error was reported
 };
+
+// Bytes of a normalized literal text such as =C'EOF' or =X'05'; nullopt when malformed.
+std::optional<std::vector<byte_t>> literalBytes(std::string_view text);
 
 // nullopt for blank and comment-only lines.
 // Comments: '.' in column 1 (full line) or ';' anywhere outside a quoted literal.

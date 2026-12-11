@@ -30,6 +30,8 @@ function props(overrides: Partial<ArchProps> = {}): ArchProps {
         symbols: null,
         speed: 100,
         onSpeedChange: () => {},
+        timerBase: 1,
+        onTimerBaseChange: () => {},
         ...overrides,
     };
 }

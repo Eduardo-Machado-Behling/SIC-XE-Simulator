@@ -15,6 +15,6 @@ namespace sicxe {
 // `objects` pairs each file with the text of its own .obj. Every string is valid UTF-8.
 nlohmann::json linkReportJson(const LinkResult& linked, const LoadResult& loaded,
                               const std::vector<std::pair<std::string, std::string>>& objects,
-                              std::size_t loadAddress);
+                              std::size_t loadAddress, bool relocateInLinker);
 
 }  // namespace sicxe

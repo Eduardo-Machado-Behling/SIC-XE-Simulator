@@ -6,6 +6,7 @@ import { AUTO_PAUSE_AFTER, MAX_BATCH, type Speed } from "@/lib/simulator/speed";
 
 const executed = (): ExecutionEvent => ({ type: "InstructionExecuted", instruction: null });
 const halted = (): ExecutionEvent => ({ type: "ProgramHalted" });
+const breakpoint = (): ExecutionEvent => ({ type: "BreakpointHit", address: 6 });
 const wantsInput = (): ExecutionEvent => ({ type: "InputRequested", device: 0xf1 });
 const run = (count: number, ...tail: ExecutionEvent[]): ExecutionEvent[] => [
     ...Array.from({ length: count }, executed),
@@ -70,6 +71,11 @@ function harness(options: { speed?: Speed; autoStep?: (count: number) => Executi
 }
 
 describe("stopReasonOf", () => {
+    it("reads a breakpoint, after HALT and input", () => {
+        expect(stopReasonOf(run(2, breakpoint()))).toBe("breakpoint");
+        expect(stopReasonOf(run(2, wantsInput(), breakpoint()))).toBe("input");
+    });
+
     it("reads HALT and an input request", () => {
         expect(stopReasonOf(run(2))).toBeNull();
         expect(stopReasonOf(run(2, halted()))).toBe("halted");
@@ -231,6 +237,17 @@ describe("createRunLoop", () => {
         expect(loop.running).toBe(false);
     });
 
+    it("stops at a breakpoint", async () => {
+        const h = harness({ speed: 10000 });
+        h.begin();
+        h.frame();
+        h.pending[0].resolve(run(3, breakpoint()));
+        await h.settle();
+        expect(h.applied).toHaveLength(1);
+        expect(h.stops).toEqual([{ reason: "breakpoint", error: undefined }]);
+        expect(h.loop.running).toBe(false);
+    });
+
     it("stops when the program waits for input", async () => {
         const h = harness({ speed: 10000 });
         h.begin();
@@ -272,5 +289,116 @@ describe("createRunLoop", () => {
         await h.settle();
         h.frame(0);
         expect(h.requests).toEqual([100, 100]);
+    });
+});
+
+describe("createRunLoop beforeBatch while the CPU is idle", () => {
+    it("is still called on every polling frame, so a Clock can wake the CPU", async () => {
+        const times: number[] = [];
+        const frames = new Map<number, (now: number) => void>();
+        let nextId = 1;
+        const loop = createRunLoop({
+            step: () => Promise.resolve([{ type: "CpuIdle" } as ExecutionEvent]),
+            speed: () => 1,
+            apply: () => {},
+            onStop: () => {},
+            beforeBatch: (now) => times.push(now),
+            frame: (callback) => { const id = nextId++; frames.set(id, callback); return id; },
+            cancelFrame: (id) => frames.delete(id),
+        });
+        const frame = async (now: number) => {
+            const due = [...frames.values()];
+            frames.clear();
+            due.forEach((callback) => callback(now));
+            for (let tick = 0; tick < 20; tick += 1) await Promise.resolve();
+        };
+        loop.start();
+        await frame(0);
+        await frame(1000);            // the first poll answers CpuIdle: the loop idles from here on
+        await frame(1016);
+        await frame(1032);
+        expect(times).toEqual([0, 1000, 1016, 1032]);
+        expect(loop.running).toBe(true);
+    });
+});
+
+describe("createRunLoop beforeBatch", () => {
+    it("is called with the frame time on every frame of a run, and never when not running", () => {
+        const times: number[] = [];
+        const frames = new Map<number, (now: number) => void>();
+        let nextId = 1;
+        const loop = createRunLoop({
+            step: () => Promise.resolve(run(1)),
+            speed: () => 10,
+            apply: () => {},
+            onStop: () => {},
+            beforeBatch: (now) => times.push(now),
+            frame: (callback) => { const id = nextId++; frames.set(id, callback); return id; },
+            cancelFrame: (id) => frames.delete(id),
+        });
+        const frame = (now: number) => { const due = [...frames.values()]; frames.clear(); due.forEach((callback) => callback(now)); };
+
+        frame(5);                       // not started: no frame is scheduled
+        expect(times).toEqual([]);
+        loop.start();
+        frame(100);
+        frame(116);
+        expect(times).toEqual([100, 116]);
+        void loop.pause();
+        frame(132);
+        expect(times).toEqual([100, 116]);
+    });
+});
+
+describe("createRunLoop with interrupts", () => {
+    const taken = (): ExecutionEvent => ({ type: "InterruptTaken", class: 4, icode: 1, from: 0, to: 0x200 });
+    const idle = (): ExecutionEvent => ({ type: "CpuIdle" });
+
+    it("counts an interrupt entry as progress, not as an already halted program", async () => {
+        const h = harness({ speed: 10000 });
+        h.begin();
+        h.frame();
+        h.pending[0].resolve([taken()]);                 // an entry and no instruction
+        await h.settle();
+        expect(h.stops).toEqual([]);
+        expect(h.loop.running).toBe(true);
+        h.frame();
+        expect(h.requests).toHaveLength(2);
+    });
+
+    it("keeps polling an idle CPU every frame, whatever the speed, until it wakes", async () => {
+        const h = harness({ speed: 1 });
+        h.begin();
+        h.frame(1000);                                    // 1 instruction per second owes one now
+        h.pending[0].resolve([idle()]);
+        await h.settle();
+        expect(h.stops).toEqual([]);
+
+        for (let poll = 1; poll <= 3; poll += 1) {        // idle: one request per frame, 16 ms apart
+            h.frame(16);
+            expect(h.requests).toHaveLength(1 + poll);
+            expect(h.requests.at(-1)).toBe(1);
+            h.pending[poll].resolve([]);
+            await h.settle();
+            expect(h.stops).toEqual([]);
+        }
+
+        h.frame(16);
+        h.pending[4].resolve([taken(), executed(), halted()]);
+        await h.settle();
+        expect(h.stops).toEqual([{ reason: "halted", error: undefined }]);
+    });
+
+    it("goes back to the speed once the CPU runs again", async () => {
+        const h = harness({ speed: 100 });
+        h.begin();
+        h.frame(1000);
+        h.pending[0].resolve([idle()]);
+        await h.settle();
+        h.frame(16);
+        h.pending[1].resolve([taken(), executed()]);      // woke up and ran the handler
+        await h.settle();
+        h.frame(0);
+        expect(h.requests).toHaveLength(2);               // 0 ms owed at 100/s: nothing to send
     });
 });

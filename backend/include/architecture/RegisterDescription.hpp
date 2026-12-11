@@ -3,7 +3,9 @@
 #include <cstdint>
 
 
-enum class RegisterType { GENERAL_PURPOSE = 0, SPECIAL_PURPOSE };
+// INTERNAL: machine state the architecture keeps in registers (timer, pending interrupts): the client
+// shows them apart from the register grid.
+enum class RegisterType { GENERAL_PURPOSE = 0, SPECIAL_PURPOSE, INTERNAL };
 
 struct RegisterDescription {
     RegisterDescription(uint32_t id,
