@@ -13,6 +13,13 @@
 #include "memory/MemoryAccessor.hpp"
 #include "memory/RegisterAccessor.hpp"
 
+// Breakpoints by file and source line: the lines of `file` (of its assembly text) whose first
+// instruction the run must stop before.
+struct BreakpointSpec {
+    std::string file;
+    std::vector<std::size_t> lines;
+};
+
 // One file of a program to load: its project path and its text.
 struct SourceFile {
     std::string path;
@@ -45,6 +52,10 @@ public:
     // The host undid the last instruction's events: bring the architecture's own state back too
     // (the halted flag, an input byte RD took) and show the next instruction again.
     virtual void instruction_undone() = 0;
+
+    // Stores the specs, resolves them to instruction addresses (the lowest of each spec) and
+    // returns those, ascending. The architecture resolves them again after every load.
+    virtual std::vector<std::uint32_t> set_breakpoints(const std::vector<BreakpointSpec>& specs) = 0;
 
     // Queues bytes for the input device; RD reads them in order.
     virtual void provide_input(const std::vector<std::uint8_t>& bytes) = 0;

@@ -53,10 +53,9 @@ public:
     // Undoes the last executed instruction (registers, memory, HALT, a byte RD took).
     EventBatch step_back();
 
-    // TODO:
-
-    // void add_breakpoint(Address address);
-    // void remove_breakpoint(Address address);
+    // Replaces the breakpoints: by file and source line, resolved to addresses the architecture
+    // keeps current across loads. Answers {"addresses": [...]}.
+    nlohmann::json set_breakpoints(const std::vector<BreakpointSpec>& specs);
 
 private:
     // Step back never undoes events below this event-manager cursor: the load, reset or clear.

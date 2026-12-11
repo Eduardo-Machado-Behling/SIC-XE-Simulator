@@ -32,6 +32,7 @@ import wsMacros from './suites/ws-macros.js';
 import wsLinker from './suites/ws-linker.js';
 import wsStep from './suites/ws-step.js';
 import wsStepBack from './suites/ws-step-back.js';
+import wsBreakpoints from './suites/ws-breakpoints.js';
 
 const ctx = { server: null, api: null };
 
@@ -79,6 +80,7 @@ wsMacros(ctx);
 wsLinker(ctx);
 wsStep(ctx);
 wsStepBack(ctx);
+wsBreakpoints(ctx);
 defaultSources(ctx);
 
 describe('coverage of the OpenAPI document', () => {

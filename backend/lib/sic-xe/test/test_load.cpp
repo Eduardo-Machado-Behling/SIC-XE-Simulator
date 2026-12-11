@@ -535,6 +535,82 @@ TEST(step_back_over_a_waiting_rd_undoes_the_instruction_before_it) {
   CHECK(reg(m, "PC") == 3);                          // back on the JEQ
   CHECK(m.arch.step(1) == 1);
 }
+
+// ---------------------------------------------------------------------------
+// Breakpoints: a source line resolves to an address; a batch stops right before it.
+static const char* BP_PROGRAM =
+  "PROG START 0\n LDA #1\n ADD #2\n ADD #3\n HALT\n END PROG\n";   // lines 2..5 at 0, 3, 6, 9
+
+static std::vector<std::uint32_t> breakpointsAt(Machine& m, const std::string& file, std::vector<std::size_t> lines) {
+  return m.arch.set_breakpoints({{file, std::move(lines)}});
+}
+
+TEST(breakpoint_stops_before_its_line) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  CHECK(breakpointsAt(m, "", {4}) == std::vector<std::uint32_t>{6});
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(10) == 2);
+  const nlohmann::json ev = m.events.events_since(from);
+  CHECK(ev.back()["type"] == "BreakpointHit" || countEvents(ev, "BreakpointHit") == 1);
+  const nlohmann::json* hit = firstEvent(ev, "BreakpointHit");
+  CHECK(hit != nullptr && (*hit)["address"] == 6);
+  CHECK(reg(m, "PC") == 6);
+  CHECK(reg(m, "A") == 3);
+}
+
+TEST(breakpoint_continue_runs_it_first) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  breakpointsAt(m, "", {4});
+  m.arch.step(10);
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(10) == 2);                       // ADD #3, HALT
+  CHECK(reg(m, "A") == 6);
+  CHECK(countEvents(m.events.events_since(from), "BreakpointHit") == 0);
+}
+
+TEST(breakpoint_at_batch_boundary) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  breakpointsAt(m, "", {4});
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(2) == 2);                        // the batch ends right before the breakpoint
+  CHECK(countEvents(m.events.events_since(from), "BreakpointHit") == 1);
+  const std::size_t next = m.events.size();
+  CHECK(m.arch.step(1) == 1);                        // ADD #3 runs, no new hit
+  CHECK(countEvents(m.events.events_since(next), "BreakpointHit") == 0);
+  CHECK(reg(m, "A") == 6);
+}
+
+TEST(breakpoint_multi_line_spec_takes_lowest_address) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  CHECK(breakpointsAt(m, "", {3, 4, 5}) == std::vector<std::uint32_t>{3});
+}
+
+TEST(breakpoint_line_without_instruction) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  CHECK(breakpointsAt(m, "", {1, 6}).empty());
+  CHECK(m.arch.step(10) == 4);
+}
+
+TEST(breakpoint_follows_load_address) {
+  Machine m;
+  m.arch.load_files({{"p.asm", BP_PROGRAM}}, 0x1000);
+  CHECK(breakpointsAt(m, "p.asm", {4}) == std::vector<std::uint32_t>{0x1006});
+  m.arch.load_files({{"p.asm", BP_PROGRAM}}, 0);     // a reload resolves the stored spec again
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(10) == 2);
+  const nlohmann::json ev = m.events.events_since(from);
+  const nlohmann::json* hit = firstEvent(ev, "BreakpointHit");
+  CHECK(hit != nullptr && (*hit)["address"] == 6);
+}
+
+TEST(breakpoint_clear_keeps_specs_for_the_next_load) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  breakpointsAt(m, "", {4});
+  m.arch.clear();
+  m.arch.load_file(s);                               // load_file always names the file ""
+  CHECK(m.arch.step(10) == 2);
+}
+
 int main(int argc, char** argv) {
   if (argc > 2) {
     std::fprintf(stderr, "Usage: %s [test_case]\n", argv[0]);

@@ -20,6 +20,7 @@
 #include "architecture/events/ProgramAssembled.hpp"
 #include "architecture/events/ProgramLinked.hpp"
 #include "architecture/events/ProgramCleared.hpp"
+#include "architecture/events/BreakpointHit.hpp"
 #include "architecture/events/InputRequested.hpp"
 #include "architecture/events/ProgramHalted.hpp"
 #include "assembler/linker.hpp"
@@ -94,6 +95,7 @@ void SICXE::clear() {
     m_memoryAccessor.clear();
     m_assembler.clear();
     m_instructionSourceLines.clear();
+    m_breakpoints.clear();  // the specs stay for the next load
     m_halted = false;
     m_devices.input.clear();
     m_devices.consumed.clear();
@@ -164,9 +166,19 @@ std::size_t SICXE::step(std::size_t count) {
             ++m_devices.executed;
             m_halted = instruction.description != nullptr &&
                        instruction.description->mnemonic == "HALT";
-            if (m_halted)
+            if (m_halted) {
                 m_instructionExecutor.execute(
                     std::make_unique<architecture::events::ProgramHalted>());
+            } else {
+                // Checked after an instruction, so Continue from a breakpoint runs it first
+                // and a batch that ends right before one cannot skip it.
+                const auto nextPc = Word::from_bytes(m_registerAccessor.read("PC")).as_unsigned();
+                if (m_breakpoints.count(nextPc) != 0) {
+                    m_instructionExecutor.execute(
+                        std::make_unique<architecture::events::BreakpointHit>(nextPc));
+                    break;
+                }
+            }
         }
     } catch (...) {
         // Keep the editor on the instruction that failed, as a single step always did.
@@ -308,8 +320,34 @@ std::vector<ExecutionEvent> SICXE::load_files(const std::vector<SourceFile>& fil
             nlohmann::json{{"symbols", symbols}}));
     }
     m_halted = false;
+    resolve_breakpoints();
     fetch_for_debugger(m_programStart, /*preview=*/true);
     return consume_events();
+}
+
+std::vector<std::uint32_t> SICXE::set_breakpoints(const std::vector<BreakpointSpec>& specs) {
+    m_breakpointSpecs = specs;
+    return resolve_breakpoints();
+}
+
+// Each spec stops before the first instruction (lowest address) of its lines: a macro call
+// line maps to a whole expansion, and the breakpoint should hit once, not once per instruction.
+std::vector<std::uint32_t> SICXE::resolve_breakpoints() {
+    m_breakpoints.clear();
+    for (const BreakpointSpec& spec : m_breakpointSpecs) {
+        std::optional<std::uint32_t> lowest;
+        for (const auto& [address, location] : m_instructionSourceLines) {
+            const bool wanted = location.file == spec.file &&
+                std::find(spec.lines.begin(), spec.lines.end(), location.line) != spec.lines.end();
+            if (wanted && (!lowest || address < *lowest))
+                lowest = address;
+        }
+        if (lowest)
+            m_breakpoints.insert(*lowest);
+    }
+    std::vector<std::uint32_t> addresses(m_breakpoints.begin(), m_breakpoints.end());
+    std::sort(addresses.begin(), addresses.end());
+    return addresses;
 }
 
 std::vector<ExecutionEvent> SICXE::consume_events() {

@@ -124,6 +124,16 @@ EventBatch Simulator::step(std::size_t count) {
     return {from, to, m_eventManager.events_since(from)};
 }
 
+nlohmann::json Simulator::set_breakpoints(const std::vector<BreakpointSpec>& specs) {
+    IArchitecture* arch = m_architectureManager.get();
+
+    if (!arch) {
+        throw std::runtime_error("No architecture is loaded");
+    }
+
+    return {{"addresses", arch->set_breakpoints(specs)}};
+}
+
 EventBatch Simulator::step_back() {
     IArchitecture* arch = m_architectureManager.get();
 

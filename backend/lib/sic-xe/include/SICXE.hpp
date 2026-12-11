@@ -4,6 +4,7 @@
 #include "assembler/assembler.hpp"
 
 #include <unordered_map>
+#include <unordered_set>
 
 #include "InstructionSet.hpp"
 #include "architecture/IArchictecture.hpp"
@@ -22,6 +23,7 @@ public:
 
     void provide_input(const std::vector<std::uint8_t>& bytes) override;
     void instruction_undone() override;
+    std::vector<std::uint32_t> set_breakpoints(const std::vector<BreakpointSpec>& specs) override;
 
     std::vector<ExecutionEvent> consume_events() override;
     std::vector<ExecutionEvent> load_file(std::string& content) override;
@@ -44,6 +46,10 @@ private:
         std::size_t line;
     };
     std::unordered_map<std::uint32_t, SourceLocation> m_instructionSourceLines;
+
+    std::vector<BreakpointSpec> m_breakpointSpecs;
+    std::unordered_set<std::uint32_t> m_breakpoints;
+    std::vector<std::uint32_t> resolve_breakpoints();
 
     void load_hex_dump(const std::string& content);
 
