@@ -275,8 +275,9 @@ EventBatch Simulator::poke(const std::string& args) {
 
     const std::size_t from = m_eventManager.size();
     m_memoryAccessor.write(start, bytes);
-    // TODO: when Step Back exists, move its floor past this write (m_stepBackFloor), so a
-    // data preset poked after Run cannot be undone into the program's old memory.
+    // A poke is not an instruction: stepping back must stop here, so a data preset poked after Run
+    // is never undone into the program's old memory.
+    m_stepBackFloor = m_eventManager.cursor();
     const std::size_t to = m_eventManager.size();
     return {from, to, m_eventManager.events_since(from)};
 }

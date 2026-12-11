@@ -66,5 +66,19 @@ export default function wsPoke(ctx) {
         client.close();
       }
     });
+    it('moves the Step Back floor past the write: nothing before a poke can be undone into old memory', async () => {
+      const client = await openLoaded(ctx);
+      try {
+        const step = await client.command('step');
+        assert.ok(Array.isArray(step.result), JSON.stringify(step));
+        await client.command('poke 82000 01');
+        const back = await client.command('back');
+        assert.match(back.error?.detail ?? '', /nothing to step back/);
+        const after = await client.command('reset');
+        assert.ok(after.result, 'reset still works');
+      } finally {
+        client.close();
+      }
+    });
   });
 }
