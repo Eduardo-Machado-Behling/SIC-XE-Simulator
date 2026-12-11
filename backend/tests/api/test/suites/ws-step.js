@@ -126,6 +126,23 @@ export default function wsStep(ctx) {
         }
       });
 
+      it('survives an input line of 10,000 characters', async () => {
+        const client = await openLoaded(ctx, ECHO);
+        try {
+          await client.command('step 1000');
+          const line = 'x'.repeat(10000);
+          const sent = await client.command(`input ${line}`);
+          assert.ok(sent.result, JSON.stringify(sent).slice(0, 200));
+          const run = await client.command('step 1000');
+          assert.ok(bytesWritten(run.result, 5).length > 0, 'the line reaches the program');
+          assert.ok(bytesWritten(run.result, 5).every((byte) => byte === 0x78));
+          const health = await ctx.api.raw('GET', '/health');
+          assert.equal(health.status, 200, 'the server is still up');
+        } finally {
+          client.close();
+        }
+      });
+
       it('reports a device that is not connected as an error', async () => {
         const client = await openLoaded(ctx, 'P START 0\n WD D\nD BYTE X\'07\'\n END P\n');
         try {

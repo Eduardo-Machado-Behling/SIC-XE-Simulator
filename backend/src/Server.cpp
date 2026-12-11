@@ -275,7 +275,10 @@ void Server::setup_ws() {
 
             const std::string serialized = response.dump();
             ws.send(serialized);
-            std::cout << "[SENT]: " << serialized << "\n\n\n";
+            // A batch of instructions is hundreds of kilobytes: log its start only.
+            std::cout << "[SENT]: " << serialized.substr(0, 300)
+                      << (serialized.size() > 300 ? "... (" + std::to_string(serialized.size()) + " bytes)" : "")
+                      << "\n\n\n";
         }
         std::cout << "WebSocket client disconnected :)" << std::endl;
     });

@@ -6,6 +6,7 @@ import EditorPage from "@/components/EditorPage";
 import type { ConsoleHandle } from "@/components/Console";
 import type { ArchitectureInfo } from "@/lib/simulator/ArchitectureInfo";
 import type { ExecutionEvent } from "@/lib/simulator/ExecutionEvent";
+import { SimulatorCommandError } from "@/lib/transport/SimulatorTransport";
 
 // The simulator talks to the backend over a WebSocket; this fake stands in for it.
 const fake = vi.hoisted(() => ({
@@ -62,6 +63,7 @@ vi.mock("@/components/Console", async () => {
                     log: (text, level) => { term.logs.push({ text, level }); },
                     writeEvents: (events) => { term.events.push(...events); },
                     clear: () => {},
+                    prompt: () => { term.written.push("<prompt>"); },
                 };
             }
             return null;
@@ -81,8 +83,10 @@ const executed = (): ExecutionEvent => ({ type: "InstructionExecuted", instructi
 const fetched = (address: number): ExecutionEvent => ({ type: "InstructionFetched", address, bytes: [0, 0, 0], value: 0 });
 const pcWrite = (value: number): ExecutionEvent => ({ type: "RegisterWrite", name: "PC", bytes: [0, 0, value], value, old_bytes: [0, 0, 0], old_value: 0 });
 const halted = (): ExecutionEvent => ({ type: "ProgramHalted" });
+const wantsInput = (): ExecutionEvent => ({ type: "InputRequested", device: 0xf1 });
 const output = (byte: number): ExecutionEvent => ({ type: "DeviceWrite", device: 5, byte });
 const instruction = (pc: number): ExecutionEvent[] => [fetched(pc - 3), executed(), pcWrite(pc)];
+const wantsInputBatch = (): ExecutionEvent[] => [...instruction(3), wantsInput()];
 
 function deferred<T>() {
     let resolve!: (value: T) => void;
@@ -265,5 +269,102 @@ describe("EditorPage Continue and Pause", () => {
         await user.keyboard("{F8}");
         await act(async () => response.resolve(instruction(3)));
         await waitFor(() => expect(button("Continue")).toBeTruthy());
+    });
+});
+
+describe("EditorPage input for RD", () => {
+    beforeEach(() => {
+        term.logs = [];
+        term.written = [];
+        term.events = [];
+        term.props = {};
+        fake.loadProject.mockResolvedValue({
+            project: { id: "demo", name: "Demo", architecture: "SIC/XE", files: { "main.asm": "FIRST START 1000" } },
+            arch: ARCH,
+        });
+        fake.setFile.mockResolvedValue(undefined);
+        fake.loadFile.mockResolvedValue([]);
+        fake.reset.mockResolvedValue([]);
+        fake.input.mockResolvedValue([]);
+        fake.step.mockResolvedValue([]);
+        vi.spyOn(console, "log").mockImplementation(() => {});
+        vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        for (const fn of Object.values(fake)) fn.mockReset();
+    });
+
+    it("asks for a line when a run reaches an RD, sends it, and goes on until HALT", async () => {
+        const user = await openPage();
+        await run(user);
+        expect(term.props.inputPrompt ?? null).toBeNull();
+
+        fake.step.mockResolvedValueOnce([...instruction(3), wantsInput()]);
+        await user.click(button("Continue"));
+        await waitFor(() => expect(term.props.inputPrompt).toBe("F1"));
+        expect(term.logs.map((log) => log.text)).toContain("Waiting for input on device F1. Type a line and press Enter.");
+        expect(button("Continue")).toBeTruthy();                      // the run stopped
+
+        fake.step.mockResolvedValueOnce([...instruction(6), output(79), ...instruction(9), output(75), halted()]);
+        await act(async () => term.props.onInput?.("OK"));
+
+        expect(fake.input).toHaveBeenCalledWith("OK");
+        await waitFor(() => expect(term.events).toEqual([output(79), output(75)]));
+        await waitFor(() => expect(term.logs.map((log) => log.text)).toContain("Program halted (HALT)"));
+        expect(term.props.inputPrompt ?? null).toBeNull();
+        expect(fake.step).toHaveBeenCalledTimes(2);
+        await waitFor(() => expect(term.written).toContain("<prompt>"));   // the command prompt is back
+    });
+
+    it("sends an empty line as it is", async () => {
+        const user = await openPage();
+        await run(user);
+        fake.step.mockResolvedValueOnce(wantsInputBatch());
+        await user.click(button("Continue"));
+        await waitFor(() => expect(term.props.inputPrompt).toBe("F1"));
+        await act(async () => term.props.onInput?.(""));
+        expect(fake.input).toHaveBeenCalledWith("");
+    });
+
+    it("keeps waiting when the simulator rejects the line", async () => {
+        const user = await openPage();
+        await run(user);
+        fake.step.mockResolvedValueOnce(wantsInputBatch());
+        await user.click(button("Continue"));
+        await waitFor(() => expect(term.props.inputPrompt).toBe("F1"));
+
+        fake.input.mockRejectedValueOnce(
+            new SimulatorCommandError({ type: "x", status: 400, title: "Invalid request", detail: "input must be Latin-1" }),
+        );
+        await act(async () => term.props.onInput?.("€"));
+        await waitFor(() => expect(term.props.inputPrompt).toBe("F1"));
+        expect(term.logs).toContainEqual({ text: "input must be Latin-1", level: "error" });
+        expect(fake.step).toHaveBeenCalledTimes(1);                   // the program did not go on
+    });
+
+    it("waits after a single Step too, and does not run on after the line", async () => {
+        const user = await openPage();
+        await run(user);
+        fake.step.mockResolvedValueOnce([wantsInput()]);
+        await user.click(button("Step"));
+        await waitFor(() => expect(term.props.inputPrompt).toBe("F1"));
+
+        await act(async () => term.props.onInput?.("A"));
+        expect(fake.input).toHaveBeenCalledWith("A");
+        await waitFor(() => expect(term.props.inputPrompt ?? null).toBeNull());
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        expect(fake.step).toHaveBeenCalledTimes(1);
+    });
+
+    it("drops the wait when the machine is reset", async () => {
+        const user = await openPage();
+        await run(user);
+        fake.step.mockResolvedValueOnce(wantsInputBatch());
+        await user.click(button("Continue"));
+        await waitFor(() => expect(term.props.inputPrompt).toBe("F1"));
+        await user.click(button("Reset"));
+        await waitFor(() => expect(term.props.inputPrompt ?? null).toBeNull());
     });
 });

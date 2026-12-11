@@ -15,6 +15,8 @@ import "@xterm/xterm/css/xterm.css";
 export type ConsoleHandle = {
     /** Write raw text (with \r\n line endings) to the terminal. */
     write: (text: string) => void;
+    /** Write the command prompt again (after a run that went on past its command). */
+    prompt: () => void;
     /** Write one styled status line. */
     log: (text: string, level?: "info" | "success" | "warning" | "error") => void;
     /** Render simulator events as a readable execution trace. */
@@ -104,6 +106,17 @@ export function eventLines(event: ExecutionEvent): { text: string; level: "info"
 // Terminals whose cursor sits after program output that did not end its line.
 const midLine = new WeakSet<XTerminal>();
 
+// Program output has no line end of its own: what comes next starts on a new line.
+function startNewLine(terminal: XTerminal) {
+    if (midLine.has(terminal)) {
+        midLine.delete(terminal);
+        terminal.write("\r\n");
+    }
+}
+
+const COMMAND_PROMPT = "\x1b[38;5;75msicxe\x1b[38;5;245m › \x1b[0m";
+const inputPromptText = (device: string) => `\x1b[38;5;221m${device}\x1b[38;5;245m › \x1b[0m`;
+
 function attachHandle(terminal: XTerminal): ConsoleHandle {
     const colors = {
         info: "\x1b[38;5;110m",
@@ -111,15 +124,13 @@ function attachHandle(terminal: XTerminal): ConsoleHandle {
         warning: "\x1b[38;5;221m",
         error: "\x1b[38;5;203m",
     };
-    // Program output has no line end of its own: the next status line starts on a new line.
-    const startLine = () => {
-        if (midLine.has(terminal)) {
-            midLine.delete(terminal);
-            terminal.write("\r\n");
-        }
-    };
+    const startLine = () => startNewLine(terminal);
     return {
         write: (text) => terminal.write(text),
+        prompt: () => {
+            startLine();
+            terminal.write(COMMAND_PROMPT);
+        },
         log: (text, level = "info") => {
             const marker = level === "success" ? "✓" : level === "error" ? "✗" : level === "warning" ? "!" : "›";
             startLine();
@@ -164,6 +175,12 @@ export type ConsoleProps = {
     label?: string;
     /** Ref to imperatively write/clear the terminal from a parent. */
     handleRef?: React.MutableRefObject<ConsoleHandle | null>;
+    /**
+     * Set while the program waits for input on a device (for example "F1"): the prompt reads
+     * `F1 › ` and Enter sends the line, exactly as typed, to `onInput` instead of `onCommand`.
+     */
+    inputPrompt?: string | null;
+    onInput?: (line: string) => void;
 };
 
 // ============================================================
@@ -175,16 +192,35 @@ export function Console({
     banner = "SIC/XE Simulator\r\nCPU simulator · session ready\r\nType 'help' for commands.\r\n",
     label,
     handleRef,
+    inputPrompt = null,
+    onInput,
 }: ConsoleProps) {
     const t = useT();
     const containerRef = useRef<HTMLDivElement>(null);
     const terminalRef = useRef<XTerminal | null>(null);
     const commandBufferRef = useRef("");
     const onCommandRef = useRef(onCommand);
+    const inputPromptRef = useRef(inputPrompt);
+    const onInputRef = useRef(onInput);
 
     useEffect(() => {
         onCommandRef.current = onCommand;
     }, [onCommand]);
+
+    useEffect(() => {
+        onInputRef.current = onInput;
+    }, [onInput]);
+
+    // When the program starts waiting, show its prompt where the cursor is.
+    useEffect(() => {
+        inputPromptRef.current = inputPrompt;
+        const terminal = terminalRef.current;
+        if (inputPrompt && terminal) {
+            commandBufferRef.current = "";
+            startNewLine(terminal);
+            terminal.write(inputPromptText(inputPrompt));
+        }
+    }, [inputPrompt]);
 
     useEffect(() => {
         if (!containerRef.current) {
@@ -247,6 +283,15 @@ export function Console({
         const disposable = terminal.onData((data) => {
             // Enter
             if (data === "\r") {
+                // A line for the program: as typed, spaces and an empty line included.
+                if (inputPromptRef.current) {
+                    const line = commandBufferRef.current;
+                    commandBufferRef.current = "";
+                    terminal.write("\r\n");
+                    onInputRef.current?.(line);
+                    return;
+                }
+
                 const command = commandBufferRef.current.trim();
                 terminal.write("\r\n");
 
@@ -272,7 +317,11 @@ export function Console({
             }
 
             // Printable characters
-            if (data >= " " && data <= "~") {
+            // A line for the program may hold any character: the simulator says which it rejects.
+            const typable = inputPromptRef.current
+                ? /^[^\u0000-\u001f\u007f]+$/.test(data)
+                : data >= " " && data <= "~";
+            if (typable) {
                 commandBufferRef.current += data;
                 terminal.write(data);
             }

@@ -246,6 +246,12 @@ export default function EditorPage({ projectId }: PageProps) {
     // A continuous run (Continue until HALT, Pause, an error or a wait for input).
     const [running, setRunning] = useState(false);
     const runLoopRef = useRef<RunLoop | null>(null);
+    // The program is waiting for a line on device F1 (an RD with nothing queued).
+    const [waitingInput, setWaitingInput] = useState(false);
+    // The wait began in a continuous run, which goes on when the line arrives.
+    const resumeAfterInputRef = useRef(false);
+    // A run went on after a line was typed: the command prompt comes back when it stops.
+    const promptAfterRunRef = useRef(false);
     const runHandlersRef = useRef<{
         apply: (events: ExecutionEvent[]) => void;
         onStop: (reason: StopReason, error?: unknown) => void;
@@ -791,6 +797,9 @@ export default function EditorPage({ projectId }: PageProps) {
     // Stops a continuous run and waits until no request of it is out, so what the next
     // command shows is not overwritten by a batch that arrives later.
     const stopRun = useCallback(async () => {
+        // Run, Reset and Clear also end a wait for input: that program is gone or rewound.
+        setWaitingInput(false);
+        promptAfterRunRef.current = false;
         await runLoopRef.current?.pause();
     }, []);
 
@@ -886,6 +895,12 @@ export default function EditorPage({ projectId }: PageProps) {
             applyExecutionEvents(steps);
             followExecution(steps);
             consoleHandleRef.current?.writeEvents(steps);
+            if (steps.some((event) => event.type === "InputRequested")) {
+                // The user steps on once the line is sent; nothing resumes by itself.
+                resumeAfterInputRef.current = false;
+                setWaitingInput(true);
+                consoleHandleRef.current?.log(t("term.waitingInput"), "warning");
+            }
         } catch (error) {
             reportCommandError(error);
         }
@@ -930,6 +945,17 @@ export default function EditorPage({ projectId }: PageProps) {
             onStop: (reason, error) => {
                 setRunning(false);
                 const log = consoleHandleRef.current?.log;
+                if (reason === "input") {
+                    resumeAfterInputRef.current = true;
+                    setWaitingInput(true);
+                    log?.(t("term.waitingInput"), "warning");
+                    return;
+                }
+                if (promptAfterRunRef.current) {
+                    promptAfterRunRef.current = false;
+                    // After the stop line that follows (the error line goes through reportCommandError).
+                    queueMicrotask(() => consoleHandleRef.current?.prompt());
+                }
                 switch (reason) {
                     case "halted":
                         log?.(t("term.halted"), "success");
@@ -943,14 +969,35 @@ export default function EditorPage({ projectId }: PageProps) {
                     case "error":
                         reportCommandError(error);
                         break;
-                    case "input":
-                        break;
                 }
             },
         };
     }, [applyExecutionEvents, followExecution, reportCommandError, t]);
 
     useEffect(() => () => runLoopRef.current?.dispose(), []);
+    // The line typed for the program (device F1). It is sent as typed; the simulator rejects
+    // what is not Latin-1, and then the program still waits.
+    const submitInput = useCallback(async (line: string) => {
+        setWaitingInput(false);
+        try {
+            const events = await simulator.input(line);
+            if (events.length > 0) applyExecutionEvents(events, false, true);
+        } catch (error) {
+            setWaitingInput(true);
+            if (error instanceof SimulatorCommandError) {
+                consoleHandleRef.current?.log(error.problem.detail || error.message, "error");
+            } else {
+                reportCommandError(error);
+            }
+            return;
+        }
+        if (resumeAfterInputRef.current) {
+            promptAfterRunRef.current = true;
+            continueRun();
+        } else {
+            consoleHandleRef.current?.prompt();
+        }
+    }, [applyExecutionEvents, continueRun, reportCommandError, simulator]);
 
     const reset = useCallback(async () => {
         await stopRun();
@@ -1288,6 +1335,8 @@ export default function EditorPage({ projectId }: PageProps) {
                                 <Console
                                     onCommand={handleConsoleCommand}
                                     handleRef={consoleHandleRef}
+                                    inputPrompt={waitingInput ? t("term.inputPrompt") : null}
+                                    onInput={submitInput}
                                 />
                             </Panel>
                         </Group>
