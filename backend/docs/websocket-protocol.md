@@ -255,7 +255,7 @@ uses a `null` id.
   is `<path> is listed twice`. With several files every diagnostic line starts
   with its file (`sub.asm:3:1: error: ...`).
 - `step` executes one instruction.
-- `step <n>` executes up to `n` instructions (1 to 1000) and answers with the events of all of them,
+- `step <n>` executes up to `n` instructions (1 to 10000) and answers with the events of all of them,
   stopping early at HALT, a wait for input or a breakpoint.
 - `step <n> lean` executes up to `n` instructions (1 to 20000) and answers with a summary instead of
   one event per register and memory write, for fast continuous runs:
