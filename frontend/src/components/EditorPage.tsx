@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Group, Panel, Separator } from "react-resizable-panels";
-import { Eraser, FastForward, LayoutList, PanelRightClose, PanelRightOpen, Pause, Play, Plus, RotateCcw, StepBack, StepForward, Trash2 } from "lucide-react";
+import { Eraser, FastForward, Gamepad2, LayoutList, PanelRightClose, PanelRightOpen, Pause, Play, Plus, RotateCcw, StepBack, StepForward, Trash2 } from "lucide-react";
 import {
     breakpointSpecs,
     readBreakpoints,
@@ -32,7 +32,7 @@ import { TopBar } from "@/components/TopBar";
 import { Tabs } from "@/components/Tabs";
 import { StatusBar } from "@/components/StatusBar";
 import { ExecutionView } from "@/components/ExecutionView";
-import { AUTO_PAUSE_AFTER, DEFAULT_SPEED, type Speed } from "@/lib/simulator/speed";
+import { AUTO_PAUSE_AFTER, DEFAULT_SPEED, isLean, readSpeed, writeSpeed, type Speed } from "@/lib/simulator/speed";
 import { createRunLoop, type RunLoop, type StopReason } from "@/lib/simulator/runLoop";
 import { ErrorModal } from "@/components/ErrorModal";
 import { useT } from "@/lib/i18n";
@@ -435,6 +435,45 @@ export default function EditorPage({ projectId }: PageProps) {
         }, 720);
     }, [simulator]);
 
+    // A fast run (lean batches, and the interrupts its devices raise) changes the machine dozens of times
+    // a second, and re-rendering the whole page each time held a game like FAuLLty to a few frames a
+    // second. So the Screen follows every change through liveMemory, and the other views (registers,
+    // memory table, the executing line) take the buffered events at most every RUN_FLUSH_MS.
+    const liveMemoryRef = useRef<Map<number, number>>(memory);
+    const liveForkedRef = useRef(false);
+    const screenListenersRef = useRef(new Set<() => void>());
+    const pendingRunEventsRef = useRef<ExecutionEvent[]>([]);
+    const runFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    // Once every buffered event is in the state, the live map is the state's map again.
+    useEffect(() => {
+        if (pendingRunEventsRef.current.length > 0) return;
+        liveMemoryRef.current = memory;
+        liveForkedRef.current = false;
+    }, [memory]);
+    useEffect(() => () => { if (runFlushTimerRef.current) clearTimeout(runFlushTimerRef.current); }, []);
+    const screenLive = useMemo(() => ({
+        memory: liveMemoryRef,
+        subscribe: (listener: () => void) => {
+            screenListenersRef.current.add(listener);
+            return () => { screenListenersRef.current.delete(listener); };
+        },
+    }), []);
+    /** Writes the events' memory changes into the live map (a copy, never the state's map) and redraws the Screen. */
+    const applyLive = useCallback((events: ExecutionEvent[]) => {
+        if (!events.some((event) => event.type === "MemoryWrite" || event.type === "MemoryCleared")) return;
+        if (!liveForkedRef.current) {
+            liveMemoryRef.current = new Map(liveMemoryRef.current);
+            liveForkedRef.current = true;
+        }
+        const live = liveMemoryRef.current;
+        for (const event of events) {
+            if (event.type === "MemoryCleared") live.clear();
+            else if (event.type === "MemoryWrite") event.bytes.forEach((value, i) => live.set(event.address + i, value));
+        }
+        if (ppuHardwareRef.current && eventsTouchPpu(events, ppuHardwareRef.current))
+            for (const listener of screenListenersRef.current) listener();
+    }, []);
+
     const reportCommandError = useCallback((reason: unknown) => {
         if (reason instanceof SimulatorCommandError) {
             if (reason.events?.length) applyExecutionEvents(reason.events, false);
@@ -504,6 +543,7 @@ export default function EditorPage({ projectId }: PageProps) {
                 setProject(projectToLoad);
                 setBreakpoints(readBreakpoints(projectToLoad.id));
                 setTimerBase(readTimerBase(projectToLoad.id));
+                setSpeed(readSpeed(projectToLoad.id));
                 programLoadedRef.current = false;
                 const link = readLinkSettings(projectToLoad.id);
                 setLinkSet(link.linkSet);
@@ -600,10 +640,23 @@ export default function EditorPage({ projectId }: PageProps) {
 
     // The bottom panel's selected tab, for the Controller: keys count while Screen is maximised.
     const [bottomTab, setBottomTab] = useState("terminal");
+    // Controller capture (Ctrl+Shift+K): every key but Ctrl+Shift+K and Ctrl+Shift+P goes to the controllers.
+    const [padCapture, setPadCapture] = useState(false);
+    const [padHint, setPadHint] = useState<"on" | "off" | null>(null);
+    const padHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const togglePadCapture = useCallback(() => {
+        setPadCapture((on) => {
+            setPadHint(on ? "off" : "on");
+            return !on;
+        });
+        if (padHintTimer.current) clearTimeout(padHintTimer.current);
+        padHintTimer.current = setTimeout(() => setPadHint(null), 3000);
+    }, []);
+    useEffect(() => () => { if (padHintTimer.current) clearTimeout(padHintTimer.current); }, []);
     const toolDevices = useToolDevices({
-        simulator, tools, maximizedOnScreen: maximized && bottomTab === "screen",
+        simulator, tools, maximizedOnScreen: maximized && bottomTab === "screen", captured: padCapture,
         // The answer to an `interrupt` says what changed (PEND, an interrupt taken): show it.
-        onEvents: (events) => applyExecutionEvents(events, false, true),
+        onEvents: (events) => applyRunEventsRef.current(events),
     });
     const { programLoaded, clockTick } = toolDevices;
 
@@ -623,9 +676,16 @@ export default function EditorPage({ projectId }: PageProps) {
         setTools((current) => current.map((tool) => tool.id === id ? { ...tool, config } : tool));
     }, []);
 
-    // Ctrl+O: the tab finder. Capture phase, so it also works inside the editor and the terminal.
+    // Ctrl+O: the tab finder; Ctrl+Shift+K: controller capture. Capture phase, so they also work inside
+    // the editor and the terminal.
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
+            if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.code === "KeyK") {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!event.repeat) togglePadCapture();
+                return;
+            }
             if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "o") {
                 event.preventDefault();
                 event.stopPropagation();
@@ -634,7 +694,7 @@ export default function EditorPage({ projectId }: PageProps) {
         };
         window.addEventListener("keydown", onKey, { capture: true });
         return () => window.removeEventListener("keydown", onKey, { capture: true });
-    }, []);
+    }, [togglePadCapture]);
 
     const toggleLink = useCallback((path: string) => {
         setLinkSet((current) => current.includes(path) ? current.filter((item) => item !== path) : [...current, path]);
@@ -988,6 +1048,10 @@ export default function EditorPage({ projectId }: PageProps) {
         }
     }, [reportCommandError, simulator]);
 
+    const changeSpeed = useCallback((next: Speed) => {
+        setSpeed(next);
+        writeSpeed(project?.id ?? projectId, next);
+    }, [project, projectId]);
     const changeTimerBase = useCallback((instructions: number) => {
         setTimerBase(instructions);
         writeTimerBase(project?.id ?? projectId, instructions);
@@ -1094,8 +1158,43 @@ export default function EditorPage({ projectId }: PageProps) {
         setActiveFile(file);
     }, [activeFile, executionSourceFile, files]);
 
+    const RUN_FLUSH_MS = 100;
+    /** Everything buffered so far into the page's state; a stop calls it so the views end exact. */
+    const flushRunEvents = useCallback(() => {
+        if (runFlushTimerRef.current) clearTimeout(runFlushTimerRef.current);
+        runFlushTimerRef.current = null;
+        const events = pendingRunEventsRef.current;
+        if (events.length === 0) return;
+        pendingRunEventsRef.current = [];
+        applyExecutionEvents(events, false, true);
+        followExecution(events);
+    }, [applyExecutionEvents, followExecution]);
+    /** The events of a continuous run: at once when it is slow enough to watch, else buffered (see liveMemory). */
+    const applyRunEvents = useCallback((events: ExecutionEvent[]) => {
+        if (!isLean(speedRef.current)) {
+            flushRunEvents();
+            applyExecutionEvents(events, false, true);
+            followExecution(events);
+            return;
+        }
+        applyLive(events);
+        pendingRunEventsRef.current.push(...events);
+        if (runFlushTimerRef.current === null) runFlushTimerRef.current = setTimeout(() => flushRunEventsRef.current(), RUN_FLUSH_MS);
+    }, [applyExecutionEvents, applyLive, flushRunEvents, followExecution]);
+    const flushRunEventsRef = useRef(flushRunEvents);
+    const applyRunEventsRef = useRef(applyRunEvents);
+    useEffect(() => {
+        flushRunEventsRef.current = flushRunEvents;
+        applyRunEventsRef.current = applyRunEvents;
+    });
+
     const step = useCallback(async () => {
         if (runLoopRef.current?.running) return;
+        // Nothing loaded: the CPU would run through empty memory until it fell off its end.
+        if (executionSourceFile === null) {
+            consoleHandleRef.current?.log(t("top.runFirst"), "warning");
+            return;
+        }
         consoleHandleRef.current?.log(t("term.stepping"), "info");
         try {
             const steps = await simulator.step();
@@ -1111,10 +1210,14 @@ export default function EditorPage({ projectId }: PageProps) {
         } catch (error) {
             reportCommandError(error);
         }
-    }, [applyExecutionEvents, followExecution, reportCommandError, simulator, t]);
+    }, [applyExecutionEvents, executionSourceFile, followExecution, reportCommandError, simulator, t]);
 
     // Continue: runs the program at the speed of the panel until it stops.
     const continueRun = useCallback(() => {
+        if (executionSourceFile === null && !runLoopRef.current?.running) {
+            consoleHandleRef.current?.log(t("top.runFirst"), "warning");
+            return;
+        }
         if (!runLoopRef.current) {
             runLoopRef.current = createRunLoop({
                 step: (count, lean) => simulator.step(count, lean),
@@ -1129,7 +1232,7 @@ export default function EditorPage({ projectId }: PageProps) {
         if (runLoopRef.current.running) return;
         setRunning(true);
         runLoopRef.current.start();
-    }, [clockTick, simulator]);
+    }, [clockTick, executionSourceFile, simulator, t]);
 
     const pauseRun = useCallback(() => {
         void runLoopRef.current?.pause();
@@ -1145,8 +1248,7 @@ export default function EditorPage({ projectId }: PageProps) {
     useEffect(() => {
         runHandlersRef.current = {
             apply: (events) => {
-                applyExecutionEvents(events, false, true);
-                followExecution(events);
+                applyRunEvents(events);
                 // Program output, the interrupts it takes and the CPU idling: never the per-instruction trace.
                 const output = events.filter((event) =>
                     event.type === "DeviceWrite" || event.type === "InterruptTaken" || event.type === "CpuIdle");
@@ -1169,6 +1271,7 @@ export default function EditorPage({ projectId }: PageProps) {
                 }
             },
             onStop: (reason, error) => {
+                flushRunEvents();
                 setRunning(false);
                 const log = consoleHandleRef.current?.log;
                 if (reason === "input") {
@@ -1207,7 +1310,7 @@ export default function EditorPage({ projectId }: PageProps) {
                 }
             },
         };
-    }, [applyExecutionEvents, executionSourceFile, followExecution, macroReports, reportCommandError, t]);
+    }, [applyRunEvents, executionSourceFile, flushRunEvents, macroReports, reportCommandError, t]);
 
     useEffect(() => () => runLoopRef.current?.dispose(), []);
     // The line typed for the program (device F1). It is sent as typed; the simulator rejects
@@ -1284,6 +1387,7 @@ export default function EditorPage({ projectId }: PageProps) {
             setMacroReports({});
             setLinkReport(null);
             setMacroView(NO_MACRO_VIEW);
+            setExecutionSourceFile(null);
         } catch (error) {
             reportCommandError(error);
         }
@@ -1517,6 +1621,7 @@ export default function EditorPage({ projectId }: PageProps) {
                 canStepBack={canStepBack}
                 onStep={step}
                 running={running}
+                canExecute={executionSourceFile !== null}
                 onContinue={continueRun}
                 onPause={pauseRun}
                 onReset={reset}
@@ -1648,7 +1753,7 @@ export default function EditorPage({ projectId }: PageProps) {
                                         maximized={maximized}
                                         onToggleMaximized={() => setFullScreen(!maximized)}
                                         onSelectedChange={setBottomTab}
-                                        screen={ppuHardware ? <ScreenView memory={memory} hardware={ppuHardware} revision={ppuRevision} /> : undefined}
+                                        screen={ppuHardware ? <ScreenView memory={memory} hardware={ppuHardware} revision={ppuRevision} live={screenLive} /> : undefined}
                                         terminal={
                                             <Console
                                                 onCommand={handleConsoleCommand}
@@ -1669,7 +1774,7 @@ export default function EditorPage({ projectId }: PageProps) {
                     />
 
                     <Panel defaultSize="30%" minSize="20%" maxSize="70%" inert={maximized}>
-                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} literals={literals} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} speed={speed} onSpeedChange={setSpeed} timerBase={timerBase} onTimerBaseChange={changeTimerBase} tools={tools} toolContext={{ simulator, projectId: project.id, tools, interruptsUnavailable: toolDevices.interruptsUnavailable, controllerBytes: toolDevices.controllerBytes, clockStats: toolDevices.clockStats, memory, memorySize: arch?.memory.address_space_size ?? 1 << 20, ppuRevision }} onChangeTool={changeTool} onRemoveTool={removeTool} onAddToolClick={() => setFinder("add")} selectedTab={rightTab} onSelectTab={setRightTab} />
+                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} literals={literals} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} speed={speed} onSpeedChange={changeSpeed} timerBase={timerBase} onTimerBaseChange={changeTimerBase} tools={tools} toolContext={{ simulator, projectId: project.id, tools, interruptsUnavailable: toolDevices.interruptsUnavailable, controllerBytes: toolDevices.controllerBytes, clockStats: toolDevices.clockStats, memory, memorySize: arch?.memory.address_space_size ?? 1 << 20, ppuRevision }} onChangeTool={changeTool} onRemoveTool={removeTool} onAddToolClick={() => setFinder("add")} selectedTab={rightTab} onSelectTab={setRightTab} />
                     </Panel>
                 </Group>
             </main>
@@ -1680,9 +1785,10 @@ export default function EditorPage({ projectId }: PageProps) {
                     activeFile={activeFile}
                     loadedFile={executionSourceFile}
                     language={project.architecture}
+                    notice={padCapture ? t("pad.captureStatus") : null}
                 />
             </div>
-            <Toast message={escHint ? t("bottom.escHint") : null} />
+            <Toast message={padHint ? t(padHint === "on" ? "pad.captureOn" : "pad.captureOff") : escHint ? t("bottom.escHint") : null} />
 
             <CommandPalette
                 open={commandPaletteOpen}
@@ -1702,6 +1808,7 @@ export default function EditorPage({ projectId }: PageProps) {
                     { id: "clear", label: t("palette.clear"), icon: Eraser, onSelect: clearMachine },
                     { id: "add-tool", label: t("palette.addTool"), icon: Plus, onSelect: () => setFinder("add") },
                     { id: "go-to-tab", label: t("palette.goToTab"), shortcut: "Ctrl+O", icon: LayoutList, onSelect: () => setFinder("tab") },
+                    { id: "pad-capture", label: t("palette.padCapture"), shortcut: "Ctrl+Shift+K", icon: Gamepad2, onSelect: togglePadCapture },
                 ]}
             />
             <CommandPalette

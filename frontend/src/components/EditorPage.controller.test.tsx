@@ -99,6 +99,18 @@ describe("EditorPage controller tool", () => {
         await waitFor(() => expect(fake.device).toHaveBeenCalledWith("attach 10 latch"));
     });
 
+    it("keeps Step and Continue off until a Run loads a program, so nothing runs through empty memory", async () => {
+        const user = await openPage();
+        expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(true);
+        expect((screen.getByRole("button", { name: "Step" }) as HTMLButtonElement).disabled).toBe(true);
+        fireEvent.keyDown(window, { key: "F8", code: "F8" });
+        await frame();
+        expect(fake.step).not.toHaveBeenCalled();
+
+        await user.click(screen.getByRole("button", { name: "Run" }));
+        await waitFor(() => expect((screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement).disabled).toBe(false));
+    });
+
     it("sends the button byte and one interrupt per frame while the Screen has focus", async () => {
         const user = await openPage();
         await addController(user);
@@ -189,5 +201,40 @@ describe("EditorPage controller tool", () => {
         expect(fake.interrupt.mock.calls.length).toBeGreaterThanOrEqual(1);
         await user.click(screen.getByRole("tab", { name: "Controller (10)" }));
         expect(screen.getAllByText("Interrupts are not available in this backend yet")).toHaveLength(1);
+    });
+    it("Ctrl+Shift+K captures every key from the editor for the controller, and lets Ctrl+Shift+P and K through", async () => {
+        const user = await openPage();
+        await addController(user);
+        await user.click(screen.getByRole("button", { name: "Run" }));
+        await waitFor(() => expect(fake.device).toHaveBeenCalled());
+        fake.device.mockClear();
+
+        const field = screen.getByLabelText("editor stand-in");
+        field.focus();
+        fireEvent.keyDown(field, { code: "KeyK", key: "K", ctrlKey: true, shiftKey: true });
+        expect(screen.getByText("Controller capture · Ctrl+Shift+K")).toBeTruthy();
+
+        // A button key typed in the editor reaches the controller, and the editor never sees it.
+        const seen = vi.fn();
+        field.addEventListener("keydown", seen);
+        press("KeyX", field);
+        await frame();
+        expect(fake.device).toHaveBeenLastCalledWith("set 10 01");
+        // So does a key no button uses: it is swallowed.
+        fireEvent.keyDown(field, { code: "KeyQ", key: "q" });
+        expect(seen).not.toHaveBeenCalled();
+        release("KeyX", field);
+        await frame();
+
+        // Ctrl+Shift+P still opens the palette, and Ctrl+Shift+K releases the keyboard.
+        fireEvent.keyDown(field, { code: "KeyP", key: "P", ctrlKey: true, shiftKey: true });
+        expect(seen).toHaveBeenCalledTimes(1);
+        fireEvent.keyDown(field, { code: "KeyK", key: "K", ctrlKey: true, shiftKey: true });
+        expect(screen.queryByText("Controller capture · Ctrl+Shift+K")).toBeNull();
+        fake.device.mockClear();
+        press("KeyX", field);
+        await frame();
+        expect(seen).toHaveBeenCalledTimes(2);
+        expect(fake.device).not.toHaveBeenCalled();
     });
 });

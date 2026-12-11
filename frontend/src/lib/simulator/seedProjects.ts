@@ -6,6 +6,7 @@
 import { NES_HARDWARE } from "@/lib/ppu/hardware";
 import { faulltyProjectFiles } from "@/lib/simulator/defaultProjectFiles";
 import { writeLinkSettings } from "@/lib/simulator/linkSettings";
+import { writeSpeed } from "@/lib/simulator/speed";
 import { defaultClockConfig } from "@/lib/tools/clock";
 import { defaultControllerConfig } from "@/lib/tools/controller";
 import { writeTools } from "@/lib/tools/storage";
@@ -26,4 +27,6 @@ export function seedFaulltyProject(projectId: string): void {
         { id: "tool-ppu-1", kind: "ppu", config: { hardware: NES_HARDWARE, presetName: "NES" } },
     ]);
     writeLinkSettings(projectId, { linkSet: Object.keys(faulltyProjectFiles()), loadAddress: 0, relocateInLinker: false });
+    // A frame costs up to ~3,300 instructions, 60 times a second: at the default 100 instr/s the screen stays blank.
+    writeSpeed(projectId, "max");
 }

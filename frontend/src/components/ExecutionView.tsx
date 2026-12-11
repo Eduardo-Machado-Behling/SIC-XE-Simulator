@@ -95,13 +95,16 @@ export function ExecutionView({ arch, registers, memory, memorySize, pc, changed
             id: "cpu",
             label: "CPU",
             content: (
-                <div className="flex h-full min-h-0 w-full flex-col">
+                // Scrolls when the panel is short, so Memory keeps a usable height below the sections above it.
+                <div className="flex h-full min-h-0 w-full flex-col overflow-y-auto">
                     <SpeedPanel speed={speed} onChange={onSpeedChange} />
                     <RegisterTable label={t("cpu.registers")} registers={gridRegisters} changedRegisters={changedRegisters} changeRevision={changeRevision} />
                     <InterruptsPanel registers={registers} timerBase={timerBase} onTimerBaseChange={onTimerBaseChange} />
                     <Separator></Separator>
 
-                    <MemoryTable label={t("cpu.memory")} memory={memory} addressSpaceSize={memorySize ? memorySize : 1 << 10} pcAddress={pc} pcScrollRevision={pcScroll.count} consumedAddresses={consumedMemory} changedAddresses={changedMemory} changeRevision={changeRevision}/>
+                    <div className="flex min-h-72 flex-1 flex-col">
+                        <MemoryTable label={t("cpu.memory")} memory={memory} addressSpaceSize={memorySize ? memorySize : 1 << 10} pcAddress={pc} pcScrollRevision={pcScroll.count} consumedAddresses={consumedMemory} changedAddresses={changedMemory} changeRevision={changeRevision}/>
+                    </div>
                     <div className="w-full h-4"></div>
                 </div>
             ),

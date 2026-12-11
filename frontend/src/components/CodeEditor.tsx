@@ -22,6 +22,23 @@ import {
     type LineRange,
 } from "@/lib/simulator/macroBands";
 
+// Monaco rejects its pending work (hover, completion, the word highlighter) with a CancellationError
+// when an editor or model goes away: Monaco itself ignores that error, but nothing catches the promise,
+// so Next's dev overlay showed it as "Runtime Canceled". Capture phase runs before the overlay's listener.
+// Checked by shape, not instanceof: the error Monaco's bundle rejects with is not always this page's Error.
+export function isMonacoCancellation(reason: unknown): boolean {
+    if (typeof reason !== "object" || reason === null) return false;
+    const { name, message } = reason as { name?: unknown; message?: unknown };
+    return name === "Canceled" && message === "Canceled";
+}
+if (typeof window !== "undefined") {
+    window.addEventListener("unhandledrejection", (event) => {
+        if (!isMonacoCancellation(event.reason)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }, { capture: true });
+}
+
 // ============================================================
 // Types
 // ============================================================

@@ -27,6 +27,8 @@ export type TopBarProps = {
     canStepBack?: boolean;
     /** A continuous run is going: Step is off and the Continue button reads Pause. */
     running?: boolean;
+    /** A program is loaded: Step and Continue have something to run (false before the first Run and after Clear). */
+    canExecute?: boolean;
     onContinue?: () => void;
     onPause?: () => void;
     onReset: () => void;
@@ -45,7 +47,7 @@ const DISABLED = "disabled:cursor-not-allowed disabled:text-zinc-500 disabled:ho
 export function TopBar({
     title, runLabel, loadAddress = "0", loadAddressInvalid = false, onLoadAddressChange,
     linkVariant = "linker", onLinkVariantChange,
-    onRun, onStep, onStepBack, canStepBack = false, running = false, onContinue, onPause, onReset, onClear, onOpenCommandPalette,
+    onRun, onStep, onStepBack, canStepBack = false, running = false, canExecute = true, onContinue, onPause, onReset, onClear, onOpenCommandPalette,
 }: TopBarProps) {
     const t = useT();
     return (
@@ -108,7 +110,7 @@ export function TopBar({
                 {t("top.stepBack")}
             </button>
 
-            <button type="button" onClick={onStep} disabled={running} title={t("top.stepHint")} aria-keyshortcuts="F10" className={`${GHOST} ${DISABLED}`}>
+            <button type="button" onClick={onStep} disabled={running || !canExecute} title={canExecute ? t("top.stepHint") : t("top.runFirst")} aria-keyshortcuts="F10" className={`${GHOST} ${DISABLED}`}>
                 <StepForward size={14} aria-hidden="true" />
                 {t("top.step")}
             </button>
@@ -116,9 +118,10 @@ export function TopBar({
             <button
                 type="button"
                 onClick={running ? onPause : onContinue}
-                title={running ? t("top.pauseHint") : t("top.continueHint")}
+                disabled={!running && !canExecute}
+                title={running ? t("top.pauseHint") : canExecute ? t("top.continueHint") : t("top.runFirst")}
                 aria-keyshortcuts="F8"
-                className="flex items-center gap-1.5 rounded bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
+                className="flex items-center gap-1.5 rounded bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400 disabled:cursor-not-allowed disabled:bg-zinc-700 disabled:text-zinc-400"
             >
                 {running ? <Pause size={14} aria-hidden="true" /> : <FastForward size={14} aria-hidden="true" />}
                 {running ? t("top.pause") : t("top.continue")}

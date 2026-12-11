@@ -120,7 +120,7 @@ export function Tabs({ tabs, label, defaultTabId, selectedId: controlledId, onSe
                         overflow-x-auto
                         overflow-y-hidden
                         px-2
-                        [scrollbar-width:thin]
+                        [scrollbar-width:none]
                     "
                 >
                     {tabs.map((tab) => {

@@ -134,3 +134,19 @@ describe("lean mode", () => {
         expect(stepsDue(10000, 5000, 0).count).toBe(1000);     // the cap defaults to a full batch
     });
 });
+
+describe("speed per project", () => {
+    it("reads back what was written, per project, and the default for nothing or garbage", async () => {
+        const { readSpeed, writeSpeed } = await import("@/lib/simulator/speed");
+        localStorage.clear();
+        expect(readSpeed("a")).toBe(100);
+        writeSpeed("a", "max");
+        writeSpeed("b", 5000);
+        expect(readSpeed("a")).toBe("max");
+        expect(readSpeed("b")).toBe(5000);
+        for (const raw of ["0", "10001", "fast", "-5"]) {
+            localStorage.setItem("sicxe.speed.c", raw);
+            expect(readSpeed("c")).toBe(100);
+        }
+    });
+});

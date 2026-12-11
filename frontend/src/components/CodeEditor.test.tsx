@@ -1,7 +1,7 @@
 import { act, render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { CodeEditor } from "./CodeEditor";
+import { CodeEditor, isMonacoCancellation } from "./CodeEditor";
 
 const editors: Record<string, unknown>[] = [];
 vi.mock("@monaco-editor/react", () => ({
@@ -86,5 +86,31 @@ describe("CodeEditor breakpoints", () => {
     it("has no toggle without onToggleBreakpoint", () => {
         const { click } = mount({});
         expect(() => click(2)).not.toThrow();
+    });
+});
+
+describe("Monaco cancellations", () => {
+    it("drops only Monaco's Canceled error before the dev overlay sees it", () => {
+        const canceled = Object.assign(new Error("Canceled"), { name: "Canceled" });
+        expect(isMonacoCancellation(canceled)).toBe(true);
+        expect(isMonacoCancellation(new Error("Canceled"))).toBe(false);
+        expect(isMonacoCancellation(Object.assign(new Error("boom"), { name: "Canceled" }))).toBe(false);
+        expect(isMonacoCancellation("Canceled")).toBe(false);
+        expect(isMonacoCancellation({ name: "Canceled", message: "Canceled" })).toBe(true);   // another realm's error
+        expect(isMonacoCancellation(null)).toBe(false);
+
+        const later = vi.fn();
+        window.addEventListener("unhandledrejection", later);
+        const event = (reason: unknown) => {
+            const e = new Event("unhandledrejection", { cancelable: true }) as Event & { reason: unknown };
+            e.reason = reason;
+            window.dispatchEvent(e);
+            return e;
+        };
+        expect(event(canceled).defaultPrevented).toBe(true);
+        expect(later).not.toHaveBeenCalled();
+        event(new Error("real"));
+        expect(later).toHaveBeenCalledTimes(1);
+        window.removeEventListener("unhandledrejection", later);
     });
 });

@@ -77,3 +77,26 @@ export function stepsDue(
     const whole = Math.floor(total);
     return { count: Math.min(cap, whole), carry: total - whole };
 }
+
+// The speed is kept per project, in this browser only, like the timer base: FAuLLty starts at MAX.
+const speedKey = (projectId: string) => `sicxe.speed.${projectId}`;
+
+export function readSpeed(projectId: string): Speed {
+    try {
+        const raw = localStorage.getItem(speedKey(projectId));
+        if (raw === "max") return "max";
+        if (raw === null || !/^\d{1,5}$/.test(raw)) return DEFAULT_SPEED;
+        const value = Number(raw);
+        return value >= MIN_SPEED && value <= TOP_SPEED ? value : DEFAULT_SPEED;
+    } catch {
+        return DEFAULT_SPEED;
+    }
+}
+
+export function writeSpeed(projectId: string, speed: Speed): void {
+    try {
+        localStorage.setItem(speedKey(projectId), String(speed));
+    } catch {
+        // Private windows and blocked storage: the speed lasts until the page closes.
+    }
+}
