@@ -1287,6 +1287,22 @@ export default function EditorPage({ projectId }: PageProps) {
 
     const handleConsoleCommand = useCallback(
         (command: string, handle: ConsoleHandle) => {
+            // input <text>: a line for the program (device F1), at any time. An interrupt-driven program
+            // is not waiting in an RD, so the "F1 ›" prompt never asks for it; the line signals channel F.
+            if (/^input(\s|$)/.test(command)) {
+                const text = command.slice("input".length).replace(/^ /, "");
+                void (async () => {
+                    try {
+                        const events = await simulator.input(text);
+                        if (events.length > 0) applyExecutionEvents(events, false, true);
+                    } catch (error) {
+                        if (error instanceof SimulatorCommandError) handle.log(error.problem.detail || error.message, "error");
+                        else reportCommandError(error);
+                    }
+                })();
+                return;
+            }
+
             // interrupt <hex device>: a device signals the CPU, as the console and the tools will.
             if (/^interrupt(\s|$)/.test(command)) {
                 const device = command.slice("interrupt".length).trim();
@@ -1320,6 +1336,7 @@ export default function EditorPage({ projectId }: PageProps) {
                             ["back", t("term.helpBack")],
                             ["continue", t("term.helpContinue")],
                             ["pause", t("term.helpPause")],
+                            ["input <text>", t("term.helpInput")],
                             ["interrupt <dev>", t("term.helpInterrupt")],
                             ["reset", t("term.helpReset")],
                             ["clear machine", t("term.helpClearMachine")],
