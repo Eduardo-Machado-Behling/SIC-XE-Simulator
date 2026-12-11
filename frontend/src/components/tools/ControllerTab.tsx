@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 
+import { DeviceField } from "@/components/tools/DeviceField";
 import { PresetSelect } from "@/components/PresetSelect";
 import { useT, type MessageKey } from "@/lib/i18n";
 import {
-    BUTTONS, DEFAULT_KEYS, deviceError, readControllerConfig, setKey, type Button, type KeyMap, type Trigger,
+    BUTTONS, DEFAULT_KEYS, readControllerConfig, setKey, type Button, type KeyMap, type Trigger,
 } from "@/lib/tools/controller";
 import { listPresets, type Preset } from "@/lib/tools/presets";
 import type { ToolTabProps } from "@/lib/tools/registry";
@@ -23,7 +24,6 @@ const hex2 = (value: number) => value.toString(16).toUpperCase().padStart(2, "0"
 export function ControllerTab({ tool, onChange, context }: ToolTabProps) {
     const t = useT();
     const config = readControllerConfig(tool.config);
-    const [deviceText, setDeviceText] = useState(hex2(config.device));
     const [capturing, setCapturing] = useState<Button | null>(null);
 
     const update = (patch: Partial<typeof config> & { presetName?: string | null }) => onChange({ ...tool.config, ...config, ...patch });
@@ -47,12 +47,6 @@ export function ControllerTab({ tool, onChange, context }: ToolTabProps) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [capturing, tool.config]);
 
-    const typedValid = /^[0-9a-f]{1,2}$/i.test(deviceText);
-    const problem = !typedValid ? "invalid" : deviceError(tool, context.tools);
-    const problemText = problem === "invalid" ? t("ctl.deviceInvalid")
-        : problem === "reserved" ? t("ctl.deviceReserved")
-            : problem === "duplicate" ? t("ctl.deviceDuplicate", { device: hex2(config.device) }) : null;
-
     const applied = listPresets("controller", context.projectId, BUILTIN_PRESETS).find((preset) => preset.name === tool.config.presetName);
     const modified = applied !== undefined && JSON.stringify(applied.data) !== JSON.stringify(config.keys);
     const byte = context.controllerBytes[tool.id] ?? 0;
@@ -60,23 +54,7 @@ export function ControllerTab({ tool, onChange, context }: ToolTabProps) {
     return (
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 text-xs text-zinc-300">
             <div className="flex flex-wrap items-center gap-3">
-                <label className="flex items-center gap-2">
-                    {t("ctl.device")}
-                    <input
-                        type="text"
-                        aria-label={t("ctl.device")}
-                        value={deviceText}
-                        maxLength={2}
-                        spellCheck={false}
-                        aria-invalid={problem !== null}
-                        onChange={(event) => {
-                            setDeviceText(event.target.value);
-                            if (/^[0-9a-f]{1,2}$/i.test(event.target.value)) update({ device: parseInt(event.target.value, 16) });
-                        }}
-                        className="w-12 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-1 font-mono text-zinc-100"
-                    />
-                </label>
-                <span className="text-zinc-500">{t("ctl.channel", { channel: config.device >> 4 })}</span>
+                <DeviceField tool={tool} context={context} device={config.device} onDevice={(device) => update({ device })} />
                 <label className="flex items-center gap-2">
                     {t("ctl.trigger")}
                     <select
@@ -89,7 +67,6 @@ export function ControllerTab({ tool, onChange, context }: ToolTabProps) {
                     </select>
                 </label>
             </div>
-            {problemText && <p role="alert" className="text-red-300">{problemText}</p>}
             {context.interruptsUnavailable && <p role="status" className="text-amber-300">{t("tools.interruptsUnavailable")}</p>}
 
             <PresetSelect<KeyMap>

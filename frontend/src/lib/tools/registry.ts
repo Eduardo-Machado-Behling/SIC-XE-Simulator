@@ -24,6 +24,8 @@ export type ToolContext = {
     interruptsUnavailable: boolean;
     /** Live button byte of each Controller tool, by tool id. */
     controllerBytes: Record<string, number>;
+    /** Ticks sent and the measured rate of each Clock tool, by tool id. */
+    clockStats: Record<string, { ticks: number; hz: number }>;
 };
 
 export type ToolTabProps = {

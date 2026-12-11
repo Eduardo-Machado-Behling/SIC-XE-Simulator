@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { Simulator } from "@/lib/simulator/Simulator";
+import { createTicker, readClockConfig } from "@/lib/tools/clock";
 import {
     buttonForCode, byteOf, deviceError, readControllerConfig, triggers, type Button,
 } from "@/lib/tools/controller";
@@ -22,6 +23,10 @@ export type ToolDevices = {
     controllerBytes: Record<string, number>;
     /** The backend answered an `interrupt` with an error: it has no such command yet. */
     interruptsUnavailable: boolean;
+    /** Called by the run loop on every frame of a run: sends the Clock tools' ticks that are due. */
+    clockTick: (now: number) => void;
+    /** Ticks sent and measured rate (over the last second) of each Clock tool, by tool id. */
+    clockStats: Record<string, { ticks: number; hz: number }>;
 };
 
 export function useToolDevices(options: {
@@ -41,6 +46,10 @@ export function useToolDevices(options: {
     const unavailable = useRef(false);
     const pads = useRef(new Map<string, Pad>());
     const frameId = useRef<number | null>(null);
+    const tickers = useRef(new Map<string, ReturnType<typeof createTicker>>());
+    const clockCounts = useRef(new Map<string, { ticks: number; recent: number }>());
+    const [clockStats, setClockStats] = useState<Record<string, { ticks: number; hz: number }>>({});
+    const hasClock = tools.some((tool) => tool.kind === "clock");
 
     useEffect(() => { latest.current = { tools, maximizedOnScreen }; });
 
@@ -82,6 +91,38 @@ export function useToolDevices(options: {
     }, [sync]);
 
     useEffect(() => { sync(); }, [tools, sync]);
+
+    // Several ticks that fell due together are one (the ticker coalesces them); a paused run sends none.
+    const clockTick = useCallback((now: number) => {
+        for (const tool of latest.current.tools) {
+            if (tool.kind !== "clock" || deviceError(tool, latest.current.tools) !== null) continue;
+            const config = readClockConfig(tool.config);
+            if (!config.enabled || !attached.current.has(config.device)) continue;
+            const ticker = tickers.current.get(tool.id) ?? createTicker();
+            tickers.current.set(tool.id, ticker);
+            if (!ticker.due(now, config.hz) || unavailable.current) continue;
+            const count = clockCounts.current.get(tool.id) ?? { ticks: 0, recent: 0 };
+            clockCounts.current.set(tool.id, { ticks: count.ticks + 1, recent: count.recent + 1 });
+            queue.current = queue.current.then(() => simulator.interrupt(config.device)).catch(() => {
+                unavailable.current = true;
+                setInterruptsUnavailable(true);
+            });
+        }
+    }, [simulator]);
+
+    // The tab's counters refresh once a second: a re-render per tick would cost the run its speed.
+    useEffect(() => {
+        if (!hasClock) return;
+        const timer = setInterval(() => {
+            const next: Record<string, { ticks: number; hz: number }> = {};
+            for (const [id, count] of clockCounts.current) {
+                next[id] = { ticks: count.ticks, hz: count.recent };
+                count.recent = 0;
+            }
+            setClockStats(next);
+        }, 1000);
+        return () => clearInterval(timer);
+    }, [hasClock]);
 
     const flush = useCallback(() => {
         frameId.current = null;
@@ -169,5 +210,5 @@ export function useToolDevices(options: {
         };
     }, [scheduleFlush]);
 
-    return { programLoaded, controllerBytes, interruptsUnavailable };
+    return { programLoaded, controllerBytes, interruptsUnavailable, clockTick, clockStats };
 }

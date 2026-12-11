@@ -274,3 +274,31 @@ describe("createRunLoop", () => {
         expect(h.requests).toEqual([100, 100]);
     });
 });
+
+describe("createRunLoop beforeBatch", () => {
+    it("is called with the frame time on every frame of a run, and never when not running", () => {
+        const times: number[] = [];
+        const frames = new Map<number, (now: number) => void>();
+        let nextId = 1;
+        const loop = createRunLoop({
+            step: () => Promise.resolve(run(1)),
+            speed: () => 10,
+            apply: () => {},
+            onStop: () => {},
+            beforeBatch: (now) => times.push(now),
+            frame: (callback) => { const id = nextId++; frames.set(id, callback); return id; },
+            cancelFrame: (id) => frames.delete(id),
+        });
+        const frame = (now: number) => { const due = [...frames.values()]; frames.clear(); due.forEach((callback) => callback(now)); };
+
+        frame(5);                       // not started: no frame is scheduled
+        expect(times).toEqual([]);
+        loop.start();
+        frame(100);
+        frame(116);
+        expect(times).toEqual([100, 116]);
+        void loop.pause();
+        frame(132);
+        expect(times).toEqual([100, 116]);
+    });
+});

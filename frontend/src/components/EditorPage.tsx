@@ -561,7 +561,7 @@ export default function EditorPage({ projectId }: PageProps) {
     // The bottom panel's selected tab, for the Controller: keys count while Screen is maximised.
     const [bottomTab, setBottomTab] = useState("terminal");
     const toolDevices = useToolDevices({ simulator, tools, maximizedOnScreen: maximized && bottomTab === "screen" });
-    const { programLoaded } = toolDevices;
+    const { programLoaded, clockTick } = toolDevices;
 
     const addTool = useCallback((kind: string) => {
         const definition = toolDefinition(kind);
@@ -1019,6 +1019,7 @@ export default function EditorPage({ projectId }: PageProps) {
                 speed: () => speedRef.current,
                 apply: (events) => runHandlersRef.current.apply(events),
                 onStop: (reason, error) => runHandlersRef.current.onStop(reason, error),
+                beforeBatch: clockTick,
                 frame: (callback) => requestAnimationFrame(callback),
                 cancelFrame: (id) => cancelAnimationFrame(id),
             });
@@ -1026,7 +1027,7 @@ export default function EditorPage({ projectId }: PageProps) {
         if (runLoopRef.current.running) return;
         setRunning(true);
         runLoopRef.current.start();
-    }, [simulator]);
+    }, [clockTick, simulator]);
 
     const pauseRun = useCallback(() => {
         void runLoopRef.current?.pause();
@@ -1467,7 +1468,7 @@ export default function EditorPage({ projectId }: PageProps) {
                     />
 
                     <Panel defaultSize="30%" minSize="20%" maxSize="70%" inert={maximized}>
-                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} literals={literals} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} speed={speed} onSpeedChange={setSpeed} tools={tools} toolContext={{ simulator, projectId: project.id, tools, interruptsUnavailable: toolDevices.interruptsUnavailable, controllerBytes: toolDevices.controllerBytes }} onChangeTool={changeTool} onRemoveTool={removeTool} onAddToolClick={() => setFinder("add")} selectedTab={rightTab} onSelectTab={setRightTab} />
+                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} literals={literals} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} speed={speed} onSpeedChange={setSpeed} tools={tools} toolContext={{ simulator, projectId: project.id, tools, interruptsUnavailable: toolDevices.interruptsUnavailable, controllerBytes: toolDevices.controllerBytes, clockStats: toolDevices.clockStats }} onChangeTool={changeTool} onRemoveTool={removeTool} onAddToolClick={() => setFinder("add")} selectedTab={rightTab} onSelectTab={setRightTab} />
                     </Panel>
                 </Group>
             </main>
