@@ -50,6 +50,7 @@ private:
     std::vector<BreakpointSpec> m_breakpointSpecs;
     std::unordered_set<std::uint32_t> m_breakpoints;
     std::vector<std::uint32_t> resolve_breakpoints();
+    void initialize_registers();
 
     void load_hex_dump(const std::string& content);
 

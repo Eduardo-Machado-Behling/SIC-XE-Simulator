@@ -21,6 +21,10 @@ struct RegisterAccessor : public LinkQueue {
     const std::vector<byte_t>& read(const char* name);
     const std::vector<byte_t>& read(std::uint8_t id);
 
+    // The value without a RegisterRead event: for the architecture's own bookkeeping, which looks at
+    // registers after every instruction.
+    const std::vector<byte_t>& peek(const char* name) const;
+
 private:
     RegisterAccessor(Registers& parent, architecture::events::EventManager& eventManager)
         : m_parent(parent), m_eventManager(eventManager) {}

@@ -611,6 +611,70 @@ TEST(breakpoint_clear_keeps_specs_for_the_next_load) {
   CHECK(m.arch.step(10) == 2);
 }
 
+
+// ---------------------------------------------------------------------------
+// Interrupts, part 1: the status word layout and the internal registers.
+static std::vector<byte_t> bytesOf(Machine& m, const char* name) { return m.registerAccessor.read(name); }
+
+TEST(sw_after_load_is_supervisor_masked) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  CHECK(bytesOf(m, "SW") == (std::vector<byte_t>{0x80, 0x00, 0x00}));
+  m.arch.reset();
+  CHECK(bytesOf(m, "SW") == (std::vector<byte_t>{0x80, 0x00, 0x00}));
+  m.arch.clear();
+  CHECK(bytesOf(m, "SW") == (std::vector<byte_t>{0x80, 0x00, 0x00}));
+}
+
+TEST(cc_lives_in_bits_6_7) {
+  Machine m;
+  std::string s = "PROG START 0\n LDA #5\n COMP #5\n COMP #6\n COMP #4\n HALT\n END PROG\n";
+  m.arch.load_file(s);
+  m.arch.step(1);
+  CHECK(bytesOf(m, "SW") == (std::vector<byte_t>{0x80, 0x00, 0x00}));  // LDA does not touch CC
+  m.arch.step(1);
+  CHECK(bytesOf(m, "SW") == (std::vector<byte_t>{0x81, 0x00, 0x00}));  // =
+  m.arch.step(1);
+  CHECK(bytesOf(m, "SW") == (std::vector<byte_t>{0x80, 0x00, 0x00}));  // <
+  m.arch.step(1);
+  CHECK(bytesOf(m, "SW") == (std::vector<byte_t>{0x82, 0x00, 0x00}));  // >
+}
+
+TEST(cc_branches_still_work) {
+  Machine m;
+  std::string s = "PROG START 0\n LDA #1\n COMP #1\n JEQ E1\n LDA #99\nE1 COMP #2\n JLT L1\n LDA #99\n"
+                  "L1 COMP #0\n JGT G1\n LDA #99\nG1 HALT\n END PROG\n";
+  m.arch.load_file(s);
+  m.arch.step(100);
+  CHECK(reg(m, "A") == 1);
+}
+
+TEST(internal_registers_exist) {
+  Machine m; std::string s = BP_PROGRAM; m.arch.load_file(s);
+  int found = 0;
+  for (const auto& r : m.arch.info().registers) {
+    const std::string name = r.name;  // a const char*: compare as text
+    if (name == "TIMER" || name == "TICKS" || name == "PEND") {
+      ++found;
+      CHECK(r.type == RegisterType::INTERNAL);
+      CHECK(r.width == 3);
+      CHECK(reg(m, r.name) == 0);
+    }
+  }
+  CHECK(found == 3);
+}
+
+TEST(privileged_instructions_are_flagged) {
+  int privileged = 0;
+  for (const InstructionSpec& row : kInstructionTable) {
+    const bool wanted = row.mnemonic == "HIO" || row.mnemonic == "LPS" || row.mnemonic == "RD" || row.mnemonic == "SIO" ||
+                        row.mnemonic == "SSK" || row.mnemonic == "STI" || row.mnemonic == "STSW" || row.mnemonic == "TD" ||
+                        row.mnemonic == "TIO" || row.mnemonic == "WD";
+    CHECK(hasFlag(row.flags, InstructionFlags::Privileged) == wanted);
+    privileged += wanted;
+  }
+  CHECK(privileged == 10);
+}
+
 int main(int argc, char** argv) {
   if (argc > 2) {
     std::fprintf(stderr, "Usage: %s [test_case]\n", argv[0]);

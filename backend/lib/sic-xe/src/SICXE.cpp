@@ -47,8 +47,18 @@ const std::vector<RegisterDescription> REGISTERS = {
      3},
     {9,
      "SW",
-     "Status word; contains a variety of information, including a Condition Code (CC)",
-     3}};
+     "Status word (Beck, Appendix C): MODE bit 0, IDLE bit 1, ID bits 2-5, CC bits 6-7, MASK bits 8-11, "
+     "ICODE bits 16-23",
+     3},
+    // Machine state the interrupt model keeps in registers, so that every change is a RegisterWrite
+    // the client sees and Step Back undoes. The client shows them apart from the register grid.
+    {100, "TIMER", "Interval timer (class III interrupt when it reaches 0)", 3, RegisterType::INTERNAL},
+    {101, "TICKS", "Instructions executed toward the next timer tick", 3, RegisterType::INTERNAL},
+    {102,
+     "PEND",
+     "Pending interrupts: class I 0x000001, II 0x000002, III 0x000004; I/O channel c (0-F) 0x000100 << c",
+     3,
+     RegisterType::INTERNAL}};
 
 SICXE::SICXE(MemoryAccessor& memoryAccessor,
              RegisterAccessor& registerAccessor,
@@ -80,15 +90,22 @@ void SICXE::reset() {
     m_devices.consumed.clear();
     m_devices.executed = 0;
 
+    initialize_registers();
+
+    fetch_for_debugger(m_programStart, /*preview=*/true);
+}
+
+// Every register zero, PC at the program start, and SW supervisor mode with every interrupt class
+// masked: a bare machine with no operating system, so programs that never touch SW run as before.
+void SICXE::initialize_registers() {
     for (auto& r : m_info.registers) {
         if (r.name == "PC")
-            m_registerAccessor.write("PC",
-                                     Word(m_programStart).to_bytes());
+            m_registerAccessor.write("PC", Word(m_programStart).to_bytes());
+        else if (r.name == "SW")
+            m_registerAccessor.write("SW", Word(0x800000).to_bytes());
         else
             m_registerAccessor.clear(r.name);
     }
-
-    fetch_for_debugger(m_programStart, /*preview=*/true);
 }
 
 void SICXE::clear() {
@@ -101,12 +118,7 @@ void SICXE::clear() {
     m_devices.consumed.clear();
     m_devices.executed = 0;
 
-    for (auto& r : m_info.registers) {
-        if (r.name == "PC")
-            m_registerAccessor.write("PC", Word(m_programStart).to_bytes());
-        else
-            m_registerAccessor.clear(r.name);
-    }
+    initialize_registers();
 
     m_instructionExecutor.execute(std::make_unique<architecture::events::ProgramCleared>());
 }

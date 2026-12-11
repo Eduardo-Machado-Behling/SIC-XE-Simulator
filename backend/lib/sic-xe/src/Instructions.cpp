@@ -23,10 +23,11 @@
 namespace {
 
 constexpr std::uint32_t WORD_MASK = 0xFFFFFF;
-constexpr std::uint8_t CC_MASK = 0xC0;
+// CC is bits 6-7 of SW (Beck, Appendix C), the two low bits of its first byte.
+constexpr std::uint8_t CC_MASK = 0x03;
 constexpr std::uint8_t CC_LESS = 0x00;
-constexpr std::uint8_t CC_EQUAL = 0x40;
-constexpr std::uint8_t CC_GREATER = 0x80;
+constexpr std::uint8_t CC_EQUAL = 0x01;
+constexpr std::uint8_t CC_GREATER = 0x02;
 
 Word read_register(RegisterAccessor& registers, const char* name) {
     return Word::from_bytes(registers.read(name));
