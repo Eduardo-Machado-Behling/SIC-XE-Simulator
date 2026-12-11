@@ -7,6 +7,8 @@ InstructionExecuted::InstructionExecuted(const InstructionDescription* instructi
 
 bool InstructionExecuted::mutates() const noexcept { return false; }
 
+bool InstructionExecuted::ends_instruction() const noexcept { return true; }
+
 void InstructionExecuted::commit(EventState&) {}
 
 void InstructionExecuted::restore(EventState&) {}

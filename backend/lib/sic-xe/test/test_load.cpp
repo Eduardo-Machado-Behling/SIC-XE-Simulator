@@ -429,6 +429,112 @@ TEST(rd_and_wd_use_the_rightmost_byte_of_a) {
   CHECK(bytesWritten(m.events.events_since(from), 0x05) == std::vector<int>{0xE7});
 }
 
+// ---------------------------------------------------------------------------
+// Step back: undo one completed instruction, with its registers, memory, HALT and input.
+// Steps back one instruction the way Simulator::step_back does; returns the inverse writes.
+static nlohmann::json stepBack(Machine& m, std::size_t floor, bool& ok) {
+  nlohmann::json writes = nlohmann::json::array();
+  ok = m.events.undo_instruction(floor, writes);
+  if (ok) m.arch.instruction_undone();
+  return writes;
+}
+
+static std::uint32_t reg(Machine& m, const char* name) {
+  return Word::from_bytes(m.registerAccessor.read(name)).as_unsigned();
+}
+
+TEST(step_back_restores_registers_and_memory) {
+  Machine m;
+  std::string src = "PROG START 0\n LDA #5\n STA VAL\n HALT\nVAL WORD 7\n END PROG\n";
+  m.arch.load_file(src);
+  const std::size_t floor = m.events.cursor();
+  m.arch.step(2);
+  CHECK(memoryHex(m, 7, 3) == "000005");
+
+  bool ok = false;
+  const nlohmann::json writes = stepBack(m, floor, ok);
+  CHECK(ok);
+  CHECK(memoryHex(m, 7, 3) == "000007");
+  CHECK(reg(m, "A") == 5);
+  bool restored = false;
+  for (const auto& w : writes)
+    if (w["type"] == "MemoryWrite" && w["value"] == nlohmann::json::array({0, 0, 7})) restored = true;
+  CHECK(restored);
+
+  stepBack(m, floor, ok);
+  CHECK(ok);
+  CHECK(reg(m, "A") == 0);
+  CHECK(reg(m, "PC") == 0);
+
+  const std::size_t size = m.events.size();
+  stepBack(m, floor, ok);
+  CHECK(!ok);
+  CHECK(m.events.size() == size);
+}
+
+TEST(step_back_from_halt_runs_halt_again) {
+  Machine m;
+  std::string src = "PROG START 0\n LDA #5\n STA VAL\n HALT\nVAL WORD 7\n END PROG\n";
+  m.arch.load_file(src);
+  const std::size_t floor = m.events.cursor();
+  CHECK(m.arch.step(10) == 3);
+  bool ok = false;
+  stepBack(m, floor, ok);
+  CHECK(ok);
+  const std::size_t before = m.events.size();
+  CHECK(m.arch.step(10) == 1);
+  CHECK(countEvents(m.events.events_since(before), "ProgramHalted") == 1);
+}
+
+TEST(step_back_jump_restores_original_pc) {
+  Machine m;
+  std::string src = "PROG START 0\n J FAR\n RESW 1\nFAR HALT\n END PROG\n";
+  m.arch.load_file(src);
+  const std::size_t floor = m.events.cursor();
+  m.arch.step(1);
+  CHECK(reg(m, "PC") == 6);
+  bool ok = false;
+  stepBack(m, floor, ok);
+  CHECK(ok);
+  CHECK(reg(m, "PC") == 0);
+}
+
+TEST(step_back_over_rd_puts_input_back) {
+  Machine m; std::string s = ECHO; m.arch.load_file(s);
+  const std::size_t floor = m.events.cursor();
+  m.arch.provide_input({'A', 'B', 0x00});
+  CHECK(m.arch.step(6) == 6);                        // TD, JEQ, RD, COMP, JEQ, WD
+  bool ok = false;
+  for (int i = 0; i < 4; ++i) { stepBack(m, floor, ok); CHECK(ok); }   // WD, JEQ, COMP, RD
+  const std::size_t before = m.events.size();
+  CHECK(m.arch.step(1) == 1);                        // RD again
+  CHECK((reg(m, "A") & 0xFF) == 'A');                // the same byte, not 'B'
+  m.arch.step(3);                                    // COMP, JEQ, WD
+  CHECK(bytesWritten(m.events.events_since(before), 0x05) == std::vector<int>{'A'});
+}
+
+TEST(step_back_at_floor_after_reset) {
+  Machine m;
+  std::string src = "PROG START 0\n LDA #5\n STA VAL\n HALT\nVAL WORD 7\n END PROG\n";
+  m.arch.load_file(src);
+  m.arch.step(2);
+  m.arch.reset();
+  const std::size_t floor = m.events.cursor();
+  bool ok = true;
+  stepBack(m, floor, ok);
+  CHECK(!ok);
+}
+
+TEST(step_back_over_a_waiting_rd_undoes_the_instruction_before_it) {
+  Machine m; std::string s = ECHO; m.arch.load_file(s);
+  const std::size_t floor = m.events.cursor();
+  CHECK(m.arch.step(100) == 2);                      // TD, JEQ, then RD waits
+  bool ok = false;
+  stepBack(m, floor, ok);
+  CHECK(ok);
+  CHECK(reg(m, "PC") == 3);                          // back on the JEQ
+  CHECK(m.arch.step(1) == 1);
+}
 int main(int argc, char** argv) {
   if (argc > 2) {
     std::fprintf(stderr, "Usage: %s [test_case]\n", argv[0]);

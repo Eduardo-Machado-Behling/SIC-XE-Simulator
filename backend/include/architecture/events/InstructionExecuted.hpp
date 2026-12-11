@@ -10,6 +10,7 @@ public:
     explicit InstructionExecuted(const InstructionDescription* instruction);
 
     bool mutates() const noexcept override;
+    bool ends_instruction() const noexcept override;
     void commit(EventState& state) override;
     void restore(EventState& state) override;
     nlohmann::json serialize() const override;

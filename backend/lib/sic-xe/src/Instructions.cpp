@@ -364,6 +364,7 @@ bool RdInstruction::execute(ExecutionContext& context, ValueOperand operand) con
     // RD loads the rightmost byte of A and leaves the other two alone.
     auto bytes = context.registers.read("A");
     bytes.back() = context.devices->input.front();
+    context.devices->consumed.push_back({context.devices->executed, bytes.back()});
     context.devices->input.pop_front();
     context.registers.write("A", bytes);
     return true;

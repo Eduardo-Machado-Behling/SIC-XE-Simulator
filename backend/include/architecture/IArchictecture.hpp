@@ -42,6 +42,10 @@ public:
     // is waiting for input. Returns the number of instructions executed.
     virtual std::size_t step(std::size_t count) = 0;
 
+    // The host undid the last instruction's events: bring the architecture's own state back too
+    // (the halted flag, an input byte RD took) and show the next instruction again.
+    virtual void instruction_undone() = 0;
+
     // Queues bytes for the input device; RD reads them in order.
     virtual void provide_input(const std::vector<std::uint8_t>& bytes) = 0;
 

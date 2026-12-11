@@ -20,6 +20,7 @@ public:
                        std::optional<std::string> sourceFile = std::nullopt);
 
     bool mutates() const noexcept override;
+    bool starts_instruction() const noexcept override;
     void commit(EventState& state) override;
     void restore(EventState& state) override;
     nlohmann::json serialize() const override;

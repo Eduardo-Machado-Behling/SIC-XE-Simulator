@@ -76,6 +76,8 @@ const ArchitectureInfo& SICXE::info() const noexcept {
 void SICXE::reset() {
     m_halted = false;
     m_devices.input.clear();
+    m_devices.consumed.clear();
+    m_devices.executed = 0;
 
     for (auto& r : m_info.registers) {
         if (r.name == "PC")
@@ -94,6 +96,8 @@ void SICXE::clear() {
     m_instructionSourceLines.clear();
     m_halted = false;
     m_devices.input.clear();
+    m_devices.consumed.clear();
+    m_devices.executed = 0;
 
     for (auto& r : m_info.registers) {
         if (r.name == "PC")
@@ -157,6 +161,7 @@ std::size_t SICXE::step(std::size_t count) {
 
             instruction.execute(&m_devices);
             ++executed;
+            ++m_devices.executed;
             m_halted = instruction.description != nullptr &&
                        instruction.description->mnemonic == "HALT";
             if (m_halted)
@@ -320,4 +325,16 @@ std::vector<ExecutionEvent> SICXE::consume_events() {
 
 void SICXE::provide_input(const std::vector<std::uint8_t>& bytes) {
     m_devices.input.insert(m_devices.input.end(), bytes.begin(), bytes.end());
+}
+
+void SICXE::instruction_undone() {
+    if (m_devices.executed > 0)
+        --m_devices.executed;
+    // The RD that took a byte at this index is undone: the byte is next in line again.
+    if (!m_devices.consumed.empty() && m_devices.consumed.back().first == m_devices.executed) {
+        m_devices.input.push_front(m_devices.consumed.back().second);
+        m_devices.consumed.pop_back();
+    }
+    m_halted = false;
+    fetch_for_debugger(Word::from_bytes(m_registerAccessor.read("PC")).as_unsigned(), /*preview=*/true);
 }

@@ -21,6 +21,7 @@ public:
     std::size_t step(std::size_t count) override;
 
     void provide_input(const std::vector<std::uint8_t>& bytes) override;
+    void instruction_undone() override;
 
     std::vector<ExecutionEvent> consume_events() override;
     std::vector<ExecutionEvent> load_file(std::string& content) override;

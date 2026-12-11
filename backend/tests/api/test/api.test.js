@@ -3,7 +3,7 @@
 // Starts the real `api` binary on a free local port and checks every
 // operation of api_spec/openapi.yaml: behaviour, status codes, and that each
 // response conforms to the documented schema. The final test fails if any
-// documented (method, path, status) — other than 500 — was never exercised.
+// documented (method, path, status)  Eother than 500  Ewas never exercised.
 //
 // Run from the repository root:  npm --prefix backend/tests/api test
 
@@ -31,6 +31,7 @@ import sync from './suites/sync.js';
 import wsMacros from './suites/ws-macros.js';
 import wsLinker from './suites/ws-linker.js';
 import wsStep from './suites/ws-step.js';
+import wsStepBack from './suites/ws-step-back.js';
 
 const ctx = { server: null, api: null };
 
@@ -77,6 +78,7 @@ storageLimits();
 wsMacros(ctx);
 wsLinker(ctx);
 wsStep(ctx);
+wsStepBack(ctx);
 defaultSources(ctx);
 
 describe('coverage of the OpenAPI document', () => {

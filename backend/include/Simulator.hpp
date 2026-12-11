@@ -50,13 +50,18 @@ public:
     std::size_t event_count() const noexcept;
     EventBatch event_batch(std::size_t from) const;
 
+    // Undoes the last executed instruction (registers, memory, HALT, a byte RD took).
+    EventBatch step_back();
+
     // TODO:
-    //  Delta unstep();
 
     // void add_breakpoint(Address address);
     // void remove_breakpoint(Address address);
 
 private:
+    // Step back never undoes events below this event-manager cursor: the load, reset or clear.
+    std::size_t m_stepBackFloor = 0;
+
     Project m_currentProject;
     bool m_hasCurrentProject = false;
 
