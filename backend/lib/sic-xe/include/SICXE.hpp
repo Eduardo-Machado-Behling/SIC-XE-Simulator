@@ -22,6 +22,11 @@ public:
 
     void provide_input(const std::vector<std::uint8_t>& bytes) override;
 
+    void attach_device(std::uint8_t device, const std::string& kind) override;
+    void detach_device(std::uint8_t device) override;
+    void set_device(std::uint8_t device, std::uint8_t value) override;
+    std::vector<AttachedDeviceInfo> attached_devices() const override;
+
     std::vector<ExecutionEvent> consume_events() override;
     std::vector<ExecutionEvent> load_file(std::string& content) override;
     std::vector<ExecutionEvent> load_files(const std::vector<SourceFile>& files,

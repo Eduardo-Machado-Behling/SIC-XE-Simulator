@@ -3,6 +3,7 @@
 // only from here.
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <exception>
 #include <string>
 #include <vector>
@@ -427,6 +428,87 @@ TEST(rd_and_wd_use_the_rightmost_byte_of_a) {
   m.arch.step(10);
   CHECK(Word::from_bytes(m.registerAccessor.read("A")).as_unsigned() == 0x0012E7);
   CHECK(bytesWritten(m.events.events_since(from), 0x05) == std::vector<int>{0xE7});
+}
+
+// ---------------------------------------------------------------------------
+// Attachable devices: a latch holds the last byte set (RD never waits), a clock reads 0.
+static std::string errorOf(const std::function<void()>& action) {
+  try { action(); } catch (const std::runtime_error& e) { return e.what(); }
+  return "";
+}
+
+TEST(latch_rd_returns_the_latest_value_without_waiting) {
+  Machine m;
+  std::string s = "P START 0\n LDA #0\n TD PAD\n RD PAD\n HALT\nPAD BYTE X'10'\n END P\n";
+  m.arch.load_file(s);
+  m.arch.attach_device(0x10, "latch");
+  m.arch.set_device(0x10, 0xA5);
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(10) == 4);
+  CHECK(countEvents(m.events.events_since(from), "InputRequested") == 0);
+  CHECK(Word::from_bytes(m.registerAccessor.read("A")).as_unsigned() == 0xA5);
+}
+
+TEST(latch_td_is_ready_and_wd_stores_the_rightmost_byte) {
+  Machine m;
+  std::string s = "P START 0\n +LDA #4660\n WD PAD\n HALT\nPAD BYTE X'10'\n END P\n";  // 0x001234
+  m.arch.load_file(s);
+  m.arch.attach_device(0x10, "latch");
+  m.arch.step(10);
+  const auto devices = m.arch.attached_devices();
+  CHECK(devices.size() == 1);
+  if (devices.size() == 1) CHECK(devices[0].device == 0x10 && devices[0].kind == "latch" && devices[0].value == 0x34);
+}
+
+TEST(clock_reads_zero_is_ready_and_ignores_writes) {
+  Machine m;
+  std::string s = "P START 0\n LDA #7\n RD CLK\n WD CLK\n HALT\nCLK BYTE X'20'\n END P\n";
+  m.arch.load_file(s);
+  m.arch.attach_device(0x20, "clock");
+  m.arch.step(10);
+  CHECK(Word::from_bytes(m.registerAccessor.read("A")).as_unsigned() == 0);   // RD loaded 0 into the rightmost byte
+  const auto devices = m.arch.attached_devices();
+  CHECK(devices.size() == 1 && devices[0].kind == "clock" && devices[0].value == 0);
+}
+
+TEST(unattached_device_keeps_its_error_and_detach_restores_it) {
+  Machine m;
+  std::string s = "P START 0\n RD PAD\nPAD BYTE X'10'\n END P\n";
+  m.arch.load_file(s);
+  CHECK(contains(errorOf([&] { m.arch.step(1); }), "device 10 is not connected"));
+  m.arch.attach_device(0x10, "latch");
+  m.arch.detach_device(0x10);
+  m.arch.reset();  // the failed RD advanced PC
+  CHECK(contains(errorOf([&] { m.arch.step(1); }), "device 10 is not connected"));
+}
+
+TEST(device_commands_report_their_errors) {
+  Machine m;
+  CHECK(errorOf([&] { m.arch.attach_device(0xF1, "latch"); }) == "device F1 and 05 are reserved for the terminal");
+  CHECK(errorOf([&] { m.arch.attach_device(0x05, "clock"); }) == "device F1 and 05 are reserved for the terminal");
+  CHECK(errorOf([&] { m.arch.attach_device(0x2a, "joystick"); }) == "device 2A cannot be attached as joystick");
+  m.arch.attach_device(0x2a, "latch");
+  CHECK(errorOf([&] { m.arch.attach_device(0x2A, "clock"); }) == "device 2A is already attached");
+  CHECK(errorOf([&] { m.arch.detach_device(0x30); }) == "device 30 is not attached");
+  CHECK(errorOf([&] { m.arch.set_device(0x30, 1); }) == "device 30 is not attached");
+  m.arch.attach_device(0x30, "clock");
+  CHECK(errorOf([&] { m.arch.set_device(0x30, 1); }) == "device 30 is a clock and has no value to set");
+}
+
+TEST(load_and_clear_detach_devices_but_reset_keeps_them) {
+  Machine m;
+  std::string s = "P START 0\n HALT\n END P\n";
+  m.arch.load_file(s);
+  m.arch.attach_device(0x10, "latch");
+  m.arch.set_device(0x10, 9);
+  m.arch.reset();
+  CHECK(m.arch.attached_devices().size() == 1);
+  std::string again = "P START 0\n HALT\n END P\n";
+  m.arch.load_file(again);
+  CHECK(m.arch.attached_devices().empty());
+  m.arch.attach_device(0x10, "latch");
+  m.arch.clear();
+  CHECK(m.arch.attached_devices().empty());
 }
 
 int main(int argc, char** argv) {

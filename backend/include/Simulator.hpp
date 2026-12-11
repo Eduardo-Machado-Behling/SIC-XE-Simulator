@@ -49,6 +49,10 @@ public:
     // Gives the program a line for device F1: the characters as Latin-1 bytes, then X'00'.
     EventBatch input(const std::string& text);
 
+    // `device attach <dd> latch|clock`, `detach <dd>`, `set <dd> <hh>` (the text after "device
+    // "). Answers {"devices": [{"device", "kind", "value"}]}, the attached list after the command.
+    nlohmann::json device(const std::string& args);
+
     std::size_t event_count() const noexcept;
     EventBatch event_batch(std::size_t from) const;
 

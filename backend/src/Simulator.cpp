@@ -1,5 +1,8 @@
 #include "Simulator.hpp"
 
+#include <cctype>
+#include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -164,6 +167,47 @@ std::vector<std::uint32_t> codePoints(const std::string& text) {
 }
 
 } // namespace
+
+namespace {
+
+// Exactly two hex digits.
+std::optional<std::uint8_t> hexByte(const std::string& text) {
+    if (text.size() != 2 || !std::isxdigit(static_cast<unsigned char>(text[0])) ||
+        !std::isxdigit(static_cast<unsigned char>(text[1])))
+        return std::nullopt;
+    return static_cast<std::uint8_t>(std::stoul(text, nullptr, 16));
+}
+
+} // namespace
+
+nlohmann::json Simulator::device(const std::string& args) {
+    IArchitecture* arch = m_architectureManager.get();
+    if (!arch)
+        throw std::runtime_error("No architecture is loaded");
+
+    const std::string usage = "device takes: attach <dd> latch|clock, detach <dd>, set <dd> <hh>";
+    std::vector<std::string> words;
+    std::istringstream stream(args);
+    for (std::string word; stream >> word;)
+        words.push_back(word);
+    if (words.size() < 2)
+        throw std::runtime_error(usage);
+
+    const auto device = hexByte(words[1]);
+    if (words[0] == "attach" && words.size() == 3 && device && (words[2] == "latch" || words[2] == "clock"))
+        arch->attach_device(*device, words[2]);
+    else if (words[0] == "detach" && words.size() == 2 && device)
+        arch->detach_device(*device);
+    else if (words[0] == "set" && words.size() == 3 && device && hexByte(words[2]))
+        arch->set_device(*device, *hexByte(words[2]));
+    else
+        throw std::runtime_error(usage);
+
+    nlohmann::json devices = nlohmann::json::array();
+    for (const auto& attached : arch->attached_devices())
+        devices.push_back({{"device", attached.device}, {"kind", attached.kind}, {"value", attached.value}});
+    return {{"devices", devices}};
+}
 
 EventBatch Simulator::input(const std::string& text) {
     IArchitecture* arch = m_architectureManager.get();

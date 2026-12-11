@@ -118,7 +118,7 @@ void Server::setup_http() {
 }
 
 // TODO: this a Jerry-rig, a Jury-rig, a Makeshift solution, a MacGyver, a Quick fix, a Kludge, ...
-enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP, INPUT };
+enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP, INPUT, DEVICE };
 
 constexpr std::size_t MAX_STEP_COUNT = 10000;
 
@@ -133,6 +133,8 @@ const std::vector<std::pair<std::regex, Command>> patterns = {
     {std::regex{R"(^step(?: ([0-9]{1,6}))?$)"}, Command::STEP},
     // input [<text>]; the text is the rest of the line, as typed (no text is an empty line).
     {std::regex{R"(^input(?: (.*))?$)"}, Command::INPUT},
+    // device attach <dd> latch|clock | detach <dd> | set <dd> <hh>; the simulator parses the rest.
+    {std::regex{R"(^device(?: (.*))?$)"}, Command::DEVICE},
 };
 
 void Server::setup_ws() {
@@ -241,6 +243,10 @@ void Server::setup_ws() {
                                 }
                                 const EventBatch batch = simulator.step(count);
                                 response = {{"id", id}, {"result", batch.events}};
+                                break;
+                            }
+                            case Command::DEVICE: {
+                                response = {{"id", id}, {"result", simulator.device(match[1].str())}};
                                 break;
                             }
                             case Command::INPUT: {

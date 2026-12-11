@@ -95,6 +95,7 @@ void SICXE::clear() {
     m_instructionSourceLines.clear();
     m_halted = false;
     m_devices.input.clear();
+    m_devices.attached.clear();
 
     for (auto& r : m_info.registers) {
         if (r.name == "PC")
@@ -340,4 +341,50 @@ std::vector<ExecutionEvent> SICXE::consume_events() {
 
 void SICXE::provide_input(const std::vector<std::uint8_t>& bytes) {
     m_devices.input.insert(m_devices.input.end(), bytes.begin(), bytes.end());
+}
+
+namespace {
+
+std::string device_name(std::uint8_t device) {
+    static const char* HEX = "0123456789ABCDEF";
+    return std::string{HEX[device >> 4], HEX[device & 0xF]};
+}
+
+void require_not_reserved(std::uint8_t device) {
+    if (device == INPUT_DEVICE || device == OUTPUT_DEVICE)
+        throw std::runtime_error("device F1 and 05 are reserved for the terminal");
+}
+
+} // namespace
+
+void SICXE::attach_device(std::uint8_t device, const std::string& kind) {
+    require_not_reserved(device);
+    if (kind != "latch" && kind != "clock")
+        throw std::runtime_error("device " + device_name(device) + " cannot be attached as " + kind);
+    if (m_devices.attached.count(device) != 0)
+        throw std::runtime_error("device " + device_name(device) + " is already attached");
+    m_devices.attached[device] = {kind == "latch" ? AttachedDevice::Kind::Latch : AttachedDevice::Kind::Clock, 0};
+}
+
+void SICXE::detach_device(std::uint8_t device) {
+    require_not_reserved(device);
+    if (m_devices.attached.erase(device) == 0)
+        throw std::runtime_error("device " + device_name(device) + " is not attached");
+}
+
+void SICXE::set_device(std::uint8_t device, std::uint8_t value) {
+    require_not_reserved(device);
+    const auto found = m_devices.attached.find(device);
+    if (found == m_devices.attached.end())
+        throw std::runtime_error("device " + device_name(device) + " is not attached");
+    if (found->second.kind == AttachedDevice::Kind::Clock)
+        throw std::runtime_error("device " + device_name(device) + " is a clock and has no value to set");
+    found->second.value = value;
+}
+
+std::vector<IArchitecture::AttachedDeviceInfo> SICXE::attached_devices() const {
+    std::vector<AttachedDeviceInfo> devices;
+    for (const auto& [number, attached] : m_devices.attached)
+        devices.push_back({number, attached.kind == AttachedDevice::Kind::Latch ? "latch" : "clock", attached.value});
+    return devices;
 }

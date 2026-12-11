@@ -45,6 +45,18 @@ public:
     // Queues bytes for the input device; RD reads them in order.
     virtual void provide_input(const std::vector<std::uint8_t>& bytes) = 0;
 
+    // Devices a client attaches by number (`device attach <dd> latch|clock`). Throws
+    // std::runtime_error with the message the client sees.
+    struct AttachedDeviceInfo {
+        std::uint8_t device;
+        std::string kind;  // "latch" or "clock"
+        std::uint8_t value;
+    };
+    virtual void attach_device(std::uint8_t device, const std::string& kind) = 0;
+    virtual void detach_device(std::uint8_t device) = 0;
+    virtual void set_device(std::uint8_t device, std::uint8_t value) = 0;
+    virtual std::vector<AttachedDeviceInfo> attached_devices() const = 0;
+
     virtual std::vector<ExecutionEvent> consume_events() = 0;
 
 	virtual std::vector<ExecutionEvent> load_file(std::string& string) = 0;

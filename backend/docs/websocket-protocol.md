@@ -258,6 +258,15 @@ uses a `null` id.
   is `<path> is listed twice`. With several files every diagnostic line starts
   with its file (`sub.asm:3:1: error: ...`).
 - `step` executes one instruction.
+- `device attach <dd> latch|clock`, `device detach <dd>` and `device set <dd> <hh>` attach a
+  device by number (`dd` and `hh` are exactly two hex digits). A latch holds a byte the client
+  sets: `RD` loads it into the rightmost byte of A and never waits, `TD` is always ready, `WD`
+  stores A's rightmost byte. A clock reads 0, is always ready and ignores `WD`. The result is
+  `{"devices": [{"device": 16, "kind": "latch", "value": 0}]}`, the attached list after the
+  command. Errors: `device F1 and 05 are reserved for the terminal`, `device <DD> is already
+  attached`, `device <DD> is not attached`, `device <DD> is a clock and has no value to set`,
+  and `device takes: attach <dd> latch|clock, detach <dd>, set <dd> <hh>` for anything
+  malformed. `load` and `clear` detach every device; `reset` keeps them.
 - `reset` resets registers and returns PC to the loaded program's entry point.
 - `clear` clears memory and assembler metadata, resets non-PC registers to
   zero, and returns PC to the loaded program's start address. Memory and
