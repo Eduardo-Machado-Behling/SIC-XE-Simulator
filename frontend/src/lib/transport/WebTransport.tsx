@@ -282,6 +282,18 @@ export class WebTransport implements SimulatorTransport {
         return addresses as number[];
     }
 
+    async interrupt(device: number): Promise<{ pending: number; events: ExecutionEvent[] }> {
+        const result = await this.send<{ pending?: unknown; events?: unknown }>(
+            `interrupt ${device.toString(16).toUpperCase()}`,
+        );
+        if (typeof result?.pending !== "number") throw new TypeError("Invalid interrupt answer from the simulator");
+        return { pending: result.pending, events: normalizeExecutionEvents(result.events) };
+    }
+
+    async timerBase(instructions: number): Promise<ExecutionEvent[]> {
+        return normalizeExecutionEvents(await this.send<unknown>(`timerbase ${instructions}`));
+    }
+
     async reset(): Promise<ExecutionEvent[]> {
         return this.normalizeEventBatch(await this.send<unknown>("reset"));
     }

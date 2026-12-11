@@ -291,3 +291,56 @@ describe("createRunLoop", () => {
         expect(h.requests).toEqual([100, 100]);
     });
 });
+
+describe("createRunLoop with interrupts", () => {
+    const taken = (): ExecutionEvent => ({ type: "InterruptTaken", class: 4, icode: 1, from: 0, to: 0x200 });
+    const idle = (): ExecutionEvent => ({ type: "CpuIdle" });
+
+    it("counts an interrupt entry as progress, not as an already halted program", async () => {
+        const h = harness({ speed: 10000 });
+        h.begin();
+        h.frame();
+        h.pending[0].resolve([taken()]);                 // an entry and no instruction
+        await h.settle();
+        expect(h.stops).toEqual([]);
+        expect(h.loop.running).toBe(true);
+        h.frame();
+        expect(h.requests).toHaveLength(2);
+    });
+
+    it("keeps polling an idle CPU every frame, whatever the speed, until it wakes", async () => {
+        const h = harness({ speed: 1 });
+        h.begin();
+        h.frame(1000);                                    // 1 instruction per second owes one now
+        h.pending[0].resolve([idle()]);
+        await h.settle();
+        expect(h.stops).toEqual([]);
+
+        for (let poll = 1; poll <= 3; poll += 1) {        // idle: one request per frame, 16 ms apart
+            h.frame(16);
+            expect(h.requests).toHaveLength(1 + poll);
+            expect(h.requests.at(-1)).toBe(1);
+            h.pending[poll].resolve([]);
+            await h.settle();
+            expect(h.stops).toEqual([]);
+        }
+
+        h.frame(16);
+        h.pending[4].resolve([taken(), executed(), halted()]);
+        await h.settle();
+        expect(h.stops).toEqual([{ reason: "halted", error: undefined }]);
+    });
+
+    it("goes back to the speed once the CPU runs again", async () => {
+        const h = harness({ speed: 100 });
+        h.begin();
+        h.frame(1000);
+        h.pending[0].resolve([idle()]);
+        await h.settle();
+        h.frame(16);
+        h.pending[1].resolve([taken(), executed()]);      // woke up and ran the handler
+        await h.settle();
+        h.frame(0);
+        expect(h.requests).toHaveLength(2);               // 0 ms owed at 100/s: nothing to send
+    });
+});

@@ -139,3 +139,19 @@ describe("BreakpointHit events", () => {
         expect(() => normalizeExecutionEvent({ type: "BreakpointHit", address: "6" })).toThrow(TypeError);
     });
 });
+
+describe("InterruptTaken and CpuIdle events", () => {
+    it("are accepted", () => {
+        expect(normalizeExecutionEvent({ type: "InterruptTaken", class: 4, icode: 15, from: 4, to: 1024 })).toEqual({
+            type: "InterruptTaken", class: 4, icode: 15, from: 4, to: 1024,
+        });
+        expect(normalizeExecutionEvent({ type: "CpuIdle" })).toEqual({ type: "CpuIdle" });
+    });
+
+    it("are rejected when a field is missing or out of range", () => {
+        expect(() => normalizeExecutionEvent({ type: "InterruptTaken", class: 5, icode: 0, from: 0, to: 0 })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "InterruptTaken", class: 1, icode: 256, from: 0, to: 0 })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "InterruptTaken", class: 1, icode: 0, from: -1, to: 0 })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "InterruptTaken", class: 1, icode: 0, from: 0 })).toThrow(TypeError);
+    });
+});

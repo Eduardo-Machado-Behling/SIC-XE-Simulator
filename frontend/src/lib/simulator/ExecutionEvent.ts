@@ -15,7 +15,9 @@ export type ExecutionEvent =
     | InputRequestedEvent
     | DeviceWriteEvent
     | StepBackEvent
-    | BreakpointHitEvent;
+    | BreakpointHitEvent
+    | InterruptTakenEvent
+    | CpuIdleEvent;
 
 export type InstructionFormat =
     | "format1"
@@ -122,6 +124,24 @@ export interface StepBackEvent {
 export interface BreakpointHitEvent {
     type: "BreakpointHit";
     address: number;
+}
+
+/**
+ * The CPU took an interrupt (class 1 SVC, 2 program, 3 timer, 4 I/O) and now runs the handler at `to`.
+ * `icode` is the service number, the program interrupt code or the I/O channel. The register and
+ * memory writes of the entry are separate events.
+ */
+export interface InterruptTakenEvent {
+    type: "InterruptTaken";
+    class: 1 | 2 | 3 | 4;
+    icode: number;
+    from: number;
+    to: number;
+}
+
+/** The status word says IDLE: nothing runs until an I/O interrupt arrives. Sent once per wait. */
+export interface CpuIdleEvent {
+    type: "CpuIdle";
 }
 
 export interface InstructionExecutedEvent {
@@ -463,6 +483,13 @@ function byteField(value: unknown, name: string, event: string): number {
     return value;
 }
 
+function addressField(value: unknown, name: string): number {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+        throw new TypeError(`Invalid ${name} in InterruptTaken event`);
+    }
+    return value;
+}
+
 export function normalizeExecutionEvent(raw: unknown): ExecutionEvent {
     if (raw === null || typeof raw !== "object") {
         throw new TypeError("Invalid execution event");
@@ -571,6 +598,21 @@ export function normalizeExecutionEvent(raw: unknown): ExecutionEvent {
                 throw new TypeError("StepBack event writes must be register or memory writes");
             }
             return { type: "StepBack", writes };
+        }
+        case "CpuIdle":
+            return { type: "CpuIdle" };
+        case "InterruptTaken": {
+            const interruptClass = event.class;
+            if (interruptClass !== 1 && interruptClass !== 2 && interruptClass !== 3 && interruptClass !== 4) {
+                throw new TypeError("Invalid class in InterruptTaken event");
+            }
+            return {
+                type: "InterruptTaken",
+                class: interruptClass,
+                icode: byteField(event.icode, "icode", "InterruptTaken"),
+                from: addressField(event.from, "from"),
+                to: addressField(event.to, "to"),
+            };
         }
         case "BreakpointHit": {
             if (typeof event.address !== "number" || !Number.isInteger(event.address) || event.address < 0) {

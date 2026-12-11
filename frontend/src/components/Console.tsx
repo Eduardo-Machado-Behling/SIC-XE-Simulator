@@ -1,6 +1,6 @@
 "use client";
 
-import { useT } from "@/lib/i18n";
+import { translate, useT, type Translate } from "@/lib/i18n";
 import { useEffect, useRef } from "react";
 import { Terminal as XTerminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -40,8 +40,28 @@ export function deviceText(byte: number): string {
     return `<${hex(byte, 2)}>`;
 }
 
-export function eventLines(event: ExecutionEvent): { text: string; level: "info" | "success" | "warning" | "error" }[] {
+const ENGLISH: Translate = (key, vars) => translate("en", key, vars);
+
+// `t` is the page's translator: the interrupt lines follow the language. The rest of the trace is the
+// machine log and stays as written.
+export function eventLines(
+    event: ExecutionEvent,
+    t: Translate = ENGLISH,
+): { text: string; level: "info" | "success" | "warning" | "error" }[] {
     switch (event.type) {
+        case "InterruptTaken": {
+            const to = hex(event.to, 6);
+            const text = event.class === 1
+                ? t("trace.interruptSvc", { code: event.icode, to })
+                : event.class === 2
+                    ? t("trace.interruptProgram", { code: hex(event.icode, 2), to })
+                    : event.class === 3
+                        ? t("trace.interruptTimer", { to })
+                        : t("trace.interruptIo", { channel: hex(event.icode), to });
+            return [{ text, level: "warning" }];
+        }
+        case "CpuIdle":
+            return [{ text: t("trace.cpuIdle"), level: "warning" }];
         case "ProgramHalted":
             return [{ text: "HALT", level: "success" }];
         case "StepBack":
@@ -121,7 +141,7 @@ function startNewLine(terminal: XTerminal) {
 const COMMAND_PROMPT = "\x1b[38;5;75msicxe\x1b[38;5;245m › \x1b[0m";
 const inputPromptText = (device: string) => `\x1b[38;5;221m${device}\x1b[38;5;245m › \x1b[0m`;
 
-function attachHandle(terminal: XTerminal): ConsoleHandle {
+function attachHandle(terminal: XTerminal, translator: () => Translate): ConsoleHandle {
     const colors = {
         info: "\x1b[38;5;110m",
         success: "\x1b[38;5;114m",
@@ -149,7 +169,7 @@ function attachHandle(terminal: XTerminal): ConsoleHandle {
                     else midLine.add(terminal);
                     continue;
                 }
-                for (const line of eventLines(event)) {
+                for (const line of eventLines(event, translator())) {
                     startLine();
                     const color = line.level === "success"
                         ? colors.success
@@ -204,6 +224,11 @@ export function Console({
     const terminalRef = useRef<XTerminal | null>(null);
     const commandBufferRef = useRef("");
     const onCommandRef = useRef(onCommand);
+    const translatorRef = useRef<Translate>(t);
+
+    useEffect(() => {
+        translatorRef.current = t;
+    }, [t]);
     const inputPromptRef = useRef(inputPrompt);
     const onInputRef = useRef(onInput);
 
@@ -276,7 +301,7 @@ export function Console({
         terminalRef.current = terminal;
 
         if (handleRef) {
-            handleRef.current = attachHandle(terminal);
+            handleRef.current = attachHandle(terminal, () => translatorRef.current);
         }
 
         const resizeObserver = new ResizeObserver(() => {
@@ -301,7 +326,7 @@ export function Console({
 
                 if (command.length > 0) {
                     onCommandRef.current?.(command, {
-                        ...attachHandle(terminal),
+                        ...attachHandle(terminal, () => translatorRef.current),
                     });
                 }
 

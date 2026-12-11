@@ -54,6 +54,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     let lastFrame: number | null = null;
     let carry = 0;
     let executedTotal = 0;
+    // The CPU said it idles: nothing runs until an I/O interrupt wakes it, so the loop polls every frame.
+    let idling = false;
     let waiters: (() => void)[] = [];
 
     const settleWaiters = () => {
@@ -94,12 +96,15 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         }
 
         const ran = events.filter((event) => event.type === "InstructionExecuted").length;
+        const interrupted = events.some((event) => event.type === "InterruptTaken");
         executedTotal += ran;
+        if (events.some((event) => event.type === "CpuIdle")) idling = true;
+        else if (ran > 0 || interrupted) idling = false;
         const reason = stopReasonOf(events);
         if (reason) {
             finish(reason);
-        } else if (ran === 0) {
-            // Nothing ran and nothing was said: the program had halted before this run.
+        } else if (ran === 0 && !interrupted && !idling) {
+            // Nothing ran, no interrupt was taken and the CPU is not idle: the program had halted before this run.
             finish("halted");
         } else if (executedTotal >= AUTO_PAUSE_AFTER) {
             finish("limit");
@@ -141,6 +146,14 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
         const elapsed = lastFrame === null ? 0 : now - lastFrame;
         lastFrame = now;
+
+        if (idling) {
+            // Waiting for a device: ask once per frame, whatever the speed, so a signal wakes it at once.
+            carry = 0;
+            if (inFlight) schedule();
+            else send(1);
+            return;
+        }
         const due = stepsDue(deps.speed(), elapsed, carry);
 
         if (inFlight) {
@@ -171,6 +184,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
             lastFrame = null;
             carry = 0;
             executedTotal = 0;
+            idling = false;
             schedule();
         },
 

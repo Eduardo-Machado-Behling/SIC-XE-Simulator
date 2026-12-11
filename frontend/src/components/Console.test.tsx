@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { deviceText, eventLines } from "@/components/Console";
+import { translate, type MessageKey } from "@/lib/i18n";
+import type { ExecutionEvent } from "@/lib/simulator/ExecutionEvent";
 import { macroReportFixture } from "@/lib/simulator/macroFixtures";
 
 describe("Console eventLines for MacrosExpanded", () => {
@@ -102,5 +104,26 @@ describe("Console breakpoints", () => {
         expect(eventLines({ type: "BreakpointHit", address: 6 })).toEqual([
             { text: "Breakpoint at 0x000006", level: "warning" },
         ]);
+    });
+});
+
+describe("Console interrupt lines", () => {
+    const taken = (interruptClass: 1 | 2 | 3 | 4, icode: number, to = 0x400): ExecutionEvent =>
+        ({ type: "InterruptTaken", class: interruptClass, icode, from: 4, to });
+
+    it("names the class, the code and where the handler starts", () => {
+        expect(eventLines(taken(4, 15))).toEqual([{ text: "⚡ I/O interrupt (channel F) → 000400", level: "warning" }]);
+        expect(eventLines(taken(1, 3))).toEqual([{ text: "⚡ service call 3 → 000400", level: "warning" }]);
+        expect(eventLines(taken(2, 4))).toEqual([{ text: "⚡ program interrupt (code 04) → 000400", level: "warning" }]);
+        expect(eventLines(taken(3, 0))).toEqual([{ text: "⚡ timer interrupt → 000400", level: "warning" }]);
+    });
+
+    it("speaks Portuguese when it is given the translator", () => {
+        const pt = (key: MessageKey, vars?: Record<string, string | number>) => translate("pt", key, vars);
+        expect(eventLines(taken(4, 15), pt)).toEqual([{ text: "⚡ interrupção de E/S (canal F) → 000400", level: "warning" }]);
+    });
+
+    it("says when the CPU idles", () => {
+        expect(eventLines({ type: "CpuIdle" })).toEqual([{ text: "CPU idle: waiting for an I/O interrupt", level: "warning" }]);
     });
 });

@@ -38,6 +38,7 @@ import { simulatorWebSocketUrl } from "@/lib/transport/urls";
 import { Project } from "@/lib/simulator/Project";
 import { defaultProjectFiles } from "@/lib/simulator/defaultProjectFiles";
 import { readLinkSettings, writeLinkSettings } from "@/lib/simulator/linkSettings";
+import { DEFAULT_TIMER_BASE, readTimerBase, writeTimerBase } from "@/lib/simulator/timerSettings";
 import { generatedTabs, macroReportsBySource, type GeneratedTabId } from "@/lib/simulator/generatedOutputs";
 import { linkBands, sectionStartLine } from "@/lib/simulator/linkBands";
 import {
@@ -252,6 +253,8 @@ export default function EditorPage({ projectId }: PageProps) {
 
     // Instructions per second of a continuous run; the run loop reads it every frame.
     const [speed, setSpeed] = useState<Speed>(DEFAULT_SPEED);
+    // Instructions per interval-timer millisecond (CPU tab, Interrupts section).
+    const [timerBase, setTimerBase] = useState(DEFAULT_TIMER_BASE);
     // Instructions executed since the last load, reset or clear: how far Step Back can go.
     const [stepBackDepth, setStepBackDepth] = useState(0);    const speedRef = useRef<Speed>(DEFAULT_SPEED);
     useEffect(() => {
@@ -440,6 +443,7 @@ export default function EditorPage({ projectId }: PageProps) {
 
                 setProject(projectToLoad);
                 setBreakpoints(readBreakpoints(projectToLoad.id));
+                setTimerBase(readTimerBase(projectToLoad.id));
                 programLoadedRef.current = false;
                 const link = readLinkSettings(projectToLoad.id);
                 setLinkSet(link.linkSet);
@@ -850,6 +854,22 @@ export default function EditorPage({ projectId }: PageProps) {
 
     const clearBreakpoints = useCallback(() => changeBreakpoints([]), [changeBreakpoints]);
 
+    // The interval timer's time base lives in the CPU; it is sent once a program is loaded.
+    const sendTimerBase = useCallback(async (instructions: number) => {
+        if (!programLoadedRef.current) return;
+        try {
+            await simulator.timerBase(instructions);
+        } catch (error) {
+            reportCommandError(error);
+        }
+    }, [reportCommandError, simulator]);
+
+    const changeTimerBase = useCallback((instructions: number) => {
+        setTimerBase(instructions);
+        writeTimerBase(project?.id ?? projectId, instructions);
+        void sendTimerBase(instructions);
+    }, [project, projectId, sendTimerBase]);
+
     const run = useCallback(async () => {
         await stopRun();
         const linked = filesToLink(files, linkSet, activeFile, executionSourceFile, project?.architecture);
@@ -909,6 +929,8 @@ export default function EditorPage({ projectId }: PageProps) {
             // The backend resolves the breakpoints against what this Run loaded.
             programLoadedRef.current = true;
             await sendBreakpoints(breakpoints, macroReportsBySource(steps, startFile));
+            // A load starts the CPU again: tell it the timer's time base too.
+            await sendTimerBase(timerBase);
         } catch (error) {
             programLoadedRef.current = false;
             // The previous program's symbols no longer describe what is loaded.
@@ -926,7 +948,7 @@ export default function EditorPage({ projectId }: PageProps) {
             reportCommandError(error);
             console.error("Run failed:", error);
         }
-    }, [activeFile, applyExecutionEvents, breakpoints, executionSourceFile, files, folders, languageClient, linkSet, loadAddress, project, projectId, reportCommandError, sendBreakpoints, simulator, stopRun, t]);
+    }, [activeFile, applyExecutionEvents, breakpoints, executionSourceFile, files, folders, languageClient, linkSet, loadAddress, project, projectId, reportCommandError, sendBreakpoints, sendTimerBase, simulator, stopRun, t, timerBase]);
 
     // After a step or a reset, open the file the next instruction is in (a linked program
     // spans files). MASMAPRG.ASM of the Run's own file stays open when execution is there.
@@ -991,7 +1013,9 @@ export default function EditorPage({ projectId }: PageProps) {
             apply: (events) => {
                 applyExecutionEvents(events, false, true);
                 followExecution(events);
-                const output = events.filter((event) => event.type === "DeviceWrite");
+                // Program output, the interrupts it takes and the CPU idling: never the per-instruction trace.
+                const output = events.filter((event) =>
+                    event.type === "DeviceWrite" || event.type === "InterruptTaken" || event.type === "CpuIdle");
                 if (output.length > 0) consoleHandleRef.current?.writeEvents(output);
 
                 // Where it stopped: the last fetch is the preview of the instruction not yet run,
@@ -1039,7 +1063,12 @@ export default function EditorPage({ projectId }: PageProps) {
                         breakpointStopRef.current = null;
                         break;
                     case "error":
-                        reportCommandError(error);
+                        // The CPU idles and nothing can wake it: a message in the user's language, no dialog.
+                        if (error instanceof Error && /CPU idle with I\/O interrupts masked/.test(error.message)) {
+                            log?.(t("term.idleMasked"), "error");
+                        } else {
+                            reportCommandError(error);
+                        }
                         break;
                 }
             },
@@ -1131,6 +1160,29 @@ export default function EditorPage({ projectId }: PageProps) {
 
     const handleConsoleCommand = useCallback(
         (command: string, handle: ConsoleHandle) => {
+            // interrupt <hex device>: a device signals the CPU, as the console and the tools will.
+            if (/^interrupt(\s|$)/.test(command)) {
+                const device = command.slice("interrupt".length).trim();
+                if (!/^[0-9a-fA-F]{1,2}$/.test(device)) {
+                    handle.log(t("term.interruptUsage"), "error");
+                    return;
+                }
+                const number = Number.parseInt(device, 16);
+                void (async () => {
+                    try {
+                        const answer = await simulator.interrupt(number);
+                        applyExecutionEvents(answer.events, false, true);
+                        handle.log(t("term.interruptRaised", {
+                            channel: (number >> 4).toString(16).toUpperCase(),
+                            pending: answer.pending.toString(16).toUpperCase().padStart(6, "0"),
+                        }), "info");
+                    } catch (error) {
+                        reportCommandError(error);
+                    }
+                })();
+                return;
+            }
+
             switch (command) {
                 case "help":
                     handle.log(t("term.commands"), "success");
@@ -1141,6 +1193,7 @@ export default function EditorPage({ projectId }: PageProps) {
                             ["back", t("term.helpBack")],
                             ["continue", t("term.helpContinue")],
                             ["pause", t("term.helpPause")],
+                            ["interrupt <dev>", t("term.helpInterrupt")],
                             ["reset", t("term.helpReset")],
                             ["clear machine", t("term.helpClearMachine")],
                             ["clear", t("term.helpClear")],
@@ -1188,7 +1241,7 @@ export default function EditorPage({ projectId }: PageProps) {
                     break;
             }
         },
-        [run, step, stepBack, reset, clearMachine, continueRun, pauseRun, running, t],
+        [run, step, stepBack, reset, clearMachine, continueRun, pauseRun, running, simulator, applyExecutionEvents, reportCommandError, t],
     );
 
     // --------------------------------------------------------
@@ -1450,7 +1503,7 @@ export default function EditorPage({ projectId }: PageProps) {
                     />
 
                     <Panel defaultSize="30%" minSize="20%" maxSize="70%">
-                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} speed={speed} onSpeedChange={setSpeed} />
+                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} speed={speed} onSpeedChange={setSpeed} timerBase={timerBase} onTimerBaseChange={changeTimerBase} />
                     </Panel>
                 </Group>
             </main>

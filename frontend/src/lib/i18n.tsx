@@ -229,6 +229,34 @@ const en = {
     "trace.normal": "Normal",
     "trace.definition": "Definition",
     "trace.expansion": "Expansion",
+    "int.title": "Interrupts",
+    "int.sw": "Status word",
+    "int.supervisor": "Supervisor",
+    "int.user": "User",
+    "int.idleState": "Idle: {state}",
+    "int.yes": "yes",
+    "int.no": "no",
+    "int.id": "ID: {value}",
+    "int.cc": "Condition code: {value}",
+    "int.classAllowed": "Class {name}: allowed",
+    "int.classMasked": "Class {name}: masked",
+    "int.icode": "ICODE: {value}",
+    "int.timer": "Interval timer",
+    "int.pending": "Pending interrupts",
+    "int.classPending": "Class {name}: pending",
+    "int.classNotPending": "Class {name}: not pending",
+    "int.channelPending": "Channel {name}: pending",
+    "int.channelNotPending": "Channel {name}: not pending",
+    "int.timeBase": "Instructions per timer millisecond",
+    "trace.interruptSvc": "⚡ service call {code} → {to}",
+    "trace.interruptProgram": "⚡ program interrupt (code {code}) → {to}",
+    "trace.interruptTimer": "⚡ timer interrupt → {to}",
+    "trace.interruptIo": "⚡ I/O interrupt (channel {channel}) → {to}",
+    "trace.cpuIdle": "CPU idle: waiting for an I/O interrupt",
+    "term.helpInterrupt": "Raise the I/O interrupt of a device (hex): interrupt 10",
+    "term.interruptUsage": "interrupt takes a device number from 00 to FF",
+    "term.interruptRaised": "Channel {channel} signalled (pending 0x{pending})",
+    "term.idleMasked": "CPU idle with I/O interrupts masked",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -458,6 +486,34 @@ const pt: Record<MessageKey, string> = {
     "trace.normal": "Normal",
     "trace.definition": "Definição",
     "trace.expansion": "Expansão",
+    "int.title": "Interrupções",
+    "int.sw": "Palavra de status",
+    "int.supervisor": "Supervisor",
+    "int.user": "Usuário",
+    "int.idleState": "Ociosa: {state}",
+    "int.yes": "sim",
+    "int.no": "não",
+    "int.id": "ID: {value}",
+    "int.cc": "Código de condição: {value}",
+    "int.classAllowed": "Classe {name}: permitida",
+    "int.classMasked": "Classe {name}: mascarada",
+    "int.icode": "ICODE: {value}",
+    "int.timer": "Temporizador",
+    "int.pending": "Interrupções pendentes",
+    "int.classPending": "Classe {name}: pendente",
+    "int.classNotPending": "Classe {name}: não pendente",
+    "int.channelPending": "Canal {name}: pendente",
+    "int.channelNotPending": "Canal {name}: não pendente",
+    "int.timeBase": "Instruções por milissegundo do temporizador",
+    "trace.interruptSvc": "⚡ chamada de serviço {code} → {to}",
+    "trace.interruptProgram": "⚡ interrupção de programa (código {code}) → {to}",
+    "trace.interruptTimer": "⚡ interrupção do temporizador → {to}",
+    "trace.interruptIo": "⚡ interrupção de E/S (canal {channel}) → {to}",
+    "trace.cpuIdle": "CPU ociosa: aguardando uma interrupção de E/S",
+    "term.helpInterrupt": "Gera a interrupção de E/S de um dispositivo (hex): interrupt 10",
+    "term.interruptUsage": "interrupt recebe um número de dispositivo de 00 a FF",
+    "term.interruptRaised": "Canal {channel} sinalizado (pendentes 0x{pending})",
+    "term.idleMasked": "CPU ociosa com as interrupções de E/S mascaradas",
 };
 
 export type Lang = "en" | "pt";
@@ -469,6 +525,11 @@ const STORAGE_KEY = "sicxe-lang";
 
 function format(template: string, vars?: Vars): string {
     return vars ? template.replace(/\{(\w+)\}/g, (match, name: string) => String(vars[name] ?? match)) : template;
+}
+
+/** A message in a fixed language, for code that runs outside React (the terminal trace defaults to English). */
+export function translate(lang: Lang, key: MessageKey, vars?: Vars): string {
+    return format(catalogs[lang][key], vars);
 }
 
 type I18n = { lang: Lang; setLang: (lang: Lang) => void; t: Translate };
