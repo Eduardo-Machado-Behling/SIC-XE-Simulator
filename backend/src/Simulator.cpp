@@ -2,8 +2,31 @@
 
 #include "architecture/events/StepBack.hpp"
 
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
 #include <stdexcept>
 #include <utility>
+
+std::size_t Simulator::undo_limit_from_environment() {
+    constexpr std::size_t DEFAULT_LIMIT = 100;
+    const char* text = std::getenv("SICXE_UNDO_LIMIT");
+    if (text == nullptr || *text == 0)
+        return DEFAULT_LIMIT;
+    // Digits only, and short enough not to overflow.
+    if (std::strlen(text) > 9 || std::strspn(text, "0123456789") != std::strlen(text)) {
+        std::cerr << "SICXE_UNDO_LIMIT must be a whole number: using " << DEFAULT_LIMIT << " instead of \"" << text << "\"\n";
+        return DEFAULT_LIMIT;
+    }
+    return static_cast<std::size_t>(std::stoul(text));
+}
+
+EventBatch Simulator::finish(std::size_t from) {
+    const std::size_t to = m_eventManager.size();
+    EventBatch batch{from, to, m_eventManager.events_since(from)};
+    m_eventManager.trim();
+    return batch;
+}
 
 const Project& Simulator::load_project(Project project) {
     m_currentProject = std::move(project);
@@ -90,8 +113,7 @@ EventBatch Simulator::reset() {
     arch->consume_events(); // Drain legacy notifications during migration.
     m_stepBackFloor = m_eventManager.cursor();
 
-    const std::size_t to = m_eventManager.size();
-    return {from, to, m_eventManager.events_since(from)};
+    return finish(from);
 }
 
 EventBatch Simulator::clear() {
@@ -105,8 +127,7 @@ EventBatch Simulator::clear() {
 
     m_stepBackFloor = m_eventManager.cursor();
 
-    const std::size_t to = m_eventManager.size();
-    return {from, to, m_eventManager.events_since(from)};
+    return finish(from);
 }
 
 EventBatch Simulator::step(std::size_t count) {
@@ -120,8 +141,7 @@ EventBatch Simulator::step(std::size_t count) {
     arch->step(count);
     arch->consume_events(); // Drain legacy notifications during migration.
 
-    const std::size_t to = m_eventManager.size();
-    return {from, to, m_eventManager.events_since(from)};
+    return finish(from);
 }
 
 nlohmann::json Simulator::set_breakpoints(const std::vector<BreakpointSpec>& specs) {
@@ -152,8 +172,7 @@ EventBatch Simulator::step_back() {
     arch->instruction_undone();
     arch->consume_events(); // Drain legacy notifications during migration.
 
-    const std::size_t to = m_eventManager.size();
-    return {from, to, m_eventManager.events_since(from)};
+    return finish(from);
 }
 
 std::size_t Simulator::event_count() const noexcept {
@@ -223,8 +242,7 @@ EventBatch Simulator::input(const std::string& text) {
     arch->provide_input(bytes);
     arch->raise_io(0xF1);   // typed input is a signal of device F1 (channel F)
 
-    const std::size_t to = m_eventManager.size();
-    return {from, to, m_eventManager.events_since(from)};
+    return finish(from);
 }
 
 nlohmann::json Simulator::interrupt(std::uint8_t device) {
@@ -236,7 +254,9 @@ nlohmann::json Simulator::interrupt(std::uint8_t device) {
 
     const std::size_t from = m_eventManager.size();
     const std::uint32_t pending = arch->raise_io(device);
-    return {{"pending", pending}, {"events", m_eventManager.events_since(from)}};
+    nlohmann::json answer = {{"pending", pending}, {"events", m_eventManager.events_since(from)}};
+    m_eventManager.trim();
+    return answer;
 }
 
 EventBatch Simulator::timer_base(std::uint32_t instructions) {
@@ -248,6 +268,5 @@ EventBatch Simulator::timer_base(std::uint32_t instructions) {
 
     const std::size_t from = m_eventManager.size();
     arch->set_timer_base(instructions);
-    const std::size_t to = m_eventManager.size();
-    return {from, to, m_eventManager.events_since(from)};
+    return finish(from);
 }

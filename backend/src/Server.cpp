@@ -141,7 +141,7 @@ static std::vector<BreakpointSpec> parse_breakpoints(const std::string& text) {
 }
 
 // TODO: this a Jerry-rig, a Jury-rig, a Makeshift solution, a MacGyver, a Quick fix, a Kludge, ...
-enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP, INPUT, BACK, BREAKPOINTS, INTERRUPT, TIMERBASE };
+enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP, INPUT, BACK, BREAKPOINTS, INTERRUPT, TIMERBASE, UNDOLIMIT };
 
 constexpr std::size_t MAX_STEP_COUNT = 10000;
 
@@ -159,6 +159,7 @@ const std::vector<std::pair<std::regex, Command>> patterns = {
     // interrupt <hex device>; timerbase <n>: the argument is checked in the handler, for its own message.
     {std::regex{R"(^interrupt(?: (.*))?$)"}, Command::INTERRUPT},
     {std::regex{R"(^timerbase(?: (.*))?$)"}, Command::TIMERBASE},
+    {std::regex{R"(^undolimit$)"}, Command::UNDOLIMIT},
     // breakpoints <json>: an array of {file, lines}, checked by parse_breakpoints.
     {std::regex{R"(^breakpoints (.*)$)"}, Command::BREAKPOINTS},
 };
@@ -280,6 +281,10 @@ void Server::setup_ws() {
                                     throw std::runtime_error("interrupt takes a device number from 00 to FF");
                                 response = {{"id", id},
                                             {"result", simulator.interrupt(static_cast<std::uint8_t>(std::stoul(device, nullptr, 16)))}};
+                                break;
+                            }
+                            case Command::UNDOLIMIT: {
+                                response = {{"id", id}, {"result", {{"limit", simulator.undo_limit()}}}};
                                 break;
                             }
                             case Command::TIMERBASE: {

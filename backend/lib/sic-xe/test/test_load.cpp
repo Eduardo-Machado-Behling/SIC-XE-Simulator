@@ -1197,6 +1197,67 @@ TEST(single_step_takes_only_the_entry) {
   CHECK(preview != nullptr && (*preview)["address"] == 0x200 && (*preview)["preview"] == true);
 }
 
+
+// ---------------------------------------------------------------------------
+// The undo limit: the history keeps the last N completed instructions, positions stay global.
+static const char* COUNT_PROGRAM = "PROG START 0\nLOOP ADD #1\n J LOOP\n END PROG\n";
+
+TEST(history_is_bounded_by_the_undo_limit) {
+  Machine m; std::string s = COUNT_PROGRAM; m.arch.load_file(s);
+  m.events.set_undo_limit(100);
+  std::size_t largest = 0;
+  for (int batch = 0; batch < 200; ++batch) {       // 200,000 instructions, over a million events
+    CHECK(m.arch.step(1000) == 1000);
+    m.events.trim();
+    largest = std::max(largest, m.events.retained());
+  }
+  // At most 12 events an instruction (an interrupt-free ADD or J makes about 6), plus the events since the last one.
+  CHECK(largest <= 100 * 12 + 50);
+  CHECK(m.events.size() > 1'000'000);                // positions are global counters, not retained counts
+}
+
+TEST(step_back_stops_at_the_undo_limit) {
+  Machine m; std::string s = COUNT_PROGRAM; m.arch.load_file(s);
+  const std::size_t floor = m.events.cursor();
+  m.events.set_undo_limit(100);
+  m.arch.step(50);
+  m.events.trim();
+  const std::uint32_t a50 = reg(m, "A"), pc50 = reg(m, "PC");
+  m.arch.step(100);                                  // 150 in all
+  m.events.trim();
+  bool ok = false;
+  int undone = 0;
+  for (;;) { stepBack(m, floor, ok); if (!ok) break; ++undone; }
+  CHECK(undone == 100);                              // the 101st fails
+  CHECK(reg(m, "A") == a50 && reg(m, "PC") == pc50); // the state 100 instructions earlier
+}
+
+TEST(undo_limit_zero_disables_step_back) {
+  Machine m; std::string s = COUNT_PROGRAM; m.arch.load_file(s);
+  const std::size_t floor = m.events.cursor();
+  m.events.set_undo_limit(0);
+  m.arch.step(10);
+  m.events.trim();
+  bool ok = true;
+  stepBack(m, floor, ok);
+  CHECK(!ok);
+  CHECK(m.events.retained() <= 12);                  // nothing to undo, so nothing kept
+}
+
+TEST(trimming_keeps_the_events_after_the_cursor_and_the_global_positions) {
+  Machine m; std::string s = COUNT_PROGRAM; m.arch.load_file(s);
+  m.events.set_undo_limit(5);
+  m.arch.step(40);
+  const std::size_t end = m.events.size();
+  m.events.trim();
+  CHECK(m.events.size() == end);                     // the log's end did not move
+  const nlohmann::json all = m.events.events_since(0);
+  CHECK(all.size() == m.events.retained());          // asking for a trimmed position starts at the oldest event kept
+  const std::size_t from = m.events.size();
+  m.arch.step(3);
+  CHECK(m.events.events_since(from).size() > 0);     // a new batch is read from its own position
+}
+
 int main(int argc, char** argv) {
   if (argc > 2) {
     std::fprintf(stderr, "Usage: %s [test_case]\n", argv[0]);
