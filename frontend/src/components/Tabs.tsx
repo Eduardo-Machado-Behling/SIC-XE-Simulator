@@ -20,6 +20,8 @@ export type TabsProps = {
     // called whenever the user picks a tab, controlled or not.
     selectedId?: string;
     onSelect?: (id: string) => void;
+    // Called after a double-click on a tab, which also selects it.
+    onTabDoubleClick?: (id: string) => void;
 };
 
 // ============================================================
@@ -29,7 +31,7 @@ export type TabsProps = {
 // Accessible tabs (WAI-ARIA tabs pattern). Every panel stays mounted and the
 // inactive ones are hidden, so a view keeps its state, such as its scroll
 // position, while another tab is shown.
-export function Tabs({ tabs, label, defaultTabId, selectedId: controlledId, onSelect }: TabsProps) {
+export function Tabs({ tabs, label, defaultTabId, selectedId: controlledId, onSelect, onTabDoubleClick }: TabsProps) {
     const baseId = useId();
     const [uncontrolledId, setUncontrolledId] = useState(defaultTabId);
     const tabRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -111,6 +113,7 @@ export function Tabs({ tabs, label, defaultTabId, selectedId: controlledId, onSe
                             aria-controls={panelId(tab.id)}
                             tabIndex={selected ? 0 : -1}
                             onClick={() => select(tab.id, false)}
+                            onDoubleClick={onTabDoubleClick ? () => onTabDoubleClick(tab.id) : undefined}
                             className={`
                                 -mb-px
                                 border-b-2
