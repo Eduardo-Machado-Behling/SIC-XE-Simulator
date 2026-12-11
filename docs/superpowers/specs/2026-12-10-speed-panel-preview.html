@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel de velocidade</title>
+<style>
+  :root {
+    --z950:#09090b; --z900:#18181b; --z850:#1f1f23; --z800:#27272a; --z750:#323238; --z700:#3f3f46;
+    --z500:#71717a; --z400:#a1a1aa; --z300:#d4d4d8; --z100:#f4f4f5;
+    --blue600:#2563eb; --blue500:#3b82f6; --blue400:#60a5fa;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--z950); color:var(--z300); font-family: Geist, "Segoe UI", system-ui, sans-serif; display:flex; gap:32px; padding:24px; flex-wrap:wrap; }
+  .mono { font-family: "Geist Mono", ui-monospace, Consolas, monospace; }
+  .note { max-width:360px; font-size:13px; line-height:1.55; color:var(--z400); }
+  .note h1 { font-size:15px; color:var(--z100); margin:0 0 8px; }
+  .note code { color:var(--z300); }
+
+  /* the right-hand panel, at the width it has in the app */
+  .side { width:380px; background:var(--z900); border:1px solid var(--z800); border-radius:6px; overflow:hidden; display:flex; flex-direction:column; }
+  .toolbar { display:flex; gap:6px; padding:8px; border-bottom:1px solid var(--z800); background:var(--z950); }
+  .tb { font-size:12px; padding:5px 10px; border-radius:4px; border:1px solid var(--z700); background:var(--z800); color:var(--z300); cursor:pointer; }
+  .tb.primary { background:var(--blue600); border-color:var(--blue600); color:white; }
+  .tabs { display:flex; border-bottom:1px solid var(--z800); }
+  .tab { font-size:12px; padding:8px 12px; color:var(--z400); }
+  .tab.on { color:var(--z100); box-shadow: inset 0 -2px var(--blue500); }
+
+  .head { height:40px; padding:0 12px; display:flex; align-items:center; justify-content:space-between; font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.05em; color:var(--z400); }
+  .head .val { text-transform:none; letter-spacing:0; font-weight:500; color:var(--z300); }
+
+  /* speed panel: two rows */
+  .speed { padding:0 12px 12px; display:flex; flex-direction:column; gap:10px; border-bottom:1px solid var(--z800); }
+  .presets { display:grid; grid-template-columns:repeat(6, 1fr); gap:4px; }
+  .preset { font-size:12px; padding:5px 0; border-radius:4px; border:1px solid var(--z700); background:var(--z800); color:var(--z300); cursor:pointer; }
+  .preset:hover { background:var(--z750); }
+  .preset[aria-pressed="true"] { background:var(--blue600); border-color:var(--blue600); color:white; }
+  .preset:focus-visible, .num:focus-visible, input[type=range]:focus-visible { outline:2px solid var(--blue400); outline-offset:2px; }
+  .sliderRow { display:flex; align-items:center; gap:10px; }
+  input[type=range] { flex:1; accent-color:var(--blue500); height:4px; }
+  .numWrap { display:flex; align-items:center; gap:4px; border:1px solid var(--z700); background:var(--z800); border-radius:4px; padding:3px 6px; }
+  .num { width:56px; background:transparent; border:0; color:var(--z100); font-size:12px; text-align:right; }
+  .unit { font-size:11px; color:var(--z500); }
+  .ticks { display:flex; justify-content:space-between; font-size:10px; color:var(--z500); margin-top:-6px; padding-right:96px; }
+
+  .regs { display:flex; flex-wrap:wrap; gap:8px; padding:0 12px 12px; }
+  .reg { display:inline-flex; gap:8px; border:1px solid var(--z700); background:var(--z800); border-radius:4px; padding:4px 8px; font-size:12px; }
+  .reg b { font-weight:500; color:var(--z300); }
+  .reg span { color:var(--z400); }
+  .mem { border-top:1px solid var(--z800); }
+  .memrow { display:flex; gap:12px; padding:3px 12px; font-size:12px; color:var(--z400); }
+  .memrow.pc { background:rgba(37,99,235,.18); color:var(--z100); }
+</style>
+</head>
+<body>
+
+<div class="side" aria-label="Visão de execução (prévia)">
+  <div class="toolbar">
+    <button class="tb">Executar · 3 arquivos</button>
+    <button class="tb">⟲ Voltar</button>
+    <button class="tb">Passo</button>
+    <button class="tb primary" id="go">▶ Continuar</button>
+  </div>
+  <div class="tabs"><span class="tab on">CPU</span><span class="tab">Montador</span><span class="tab">Macros</span><span class="tab">Ligador</span></div>
+
+  <section aria-labelledby="speedTitle">
+    <div class="head"><h2 id="speedTitle" style="margin:0;font-size:inherit">Velocidade</h2><span class="val mono" id="readout">100 instr/s</span></div>
+    <div class="speed">
+      <div class="presets" role="group" aria-label="Velocidades prontas" id="presets"></div>
+      <div>
+        <div class="sliderRow">
+          <input type="range" id="slider" min="0" max="101" step="1" aria-label="Velocidade (escala logarítmica)">
+          <label class="numWrap"><input class="num mono" id="num" inputmode="numeric" aria-label="Instruções por segundo"><span class="unit">/s</span></label>
+        </div>
+      </div>
+      <div class="ticks mono" aria-hidden="true"><span>1</span><span>10</span><span>100</span><span>1k</span><span>10k</span><span>MAX</span></div>
+    </div>
+  </section>
+
+  <div class="head"><h2 style="margin:0;font-size:inherit">Registradores</h2></div>
+  <div class="regs mono">
+    <div class="reg"><b>A</b><span>0x00000A</span></div><div class="reg"><b>X</b><span>0x000000</span></div>
+    <div class="reg"><b>L</b><span>0x00100D</span></div><div class="reg"><b>B</b><span>0x000000</span></div>
+    <div class="reg"><b>S</b><span>0x000000</span></div><div class="reg"><b>T</b><span>0x000000</span></div>
+    <div class="reg"><b>PC</b><span>0x001009</span></div><div class="reg"><b>SW</b><span>0x000000</span></div>
+  </div>
+  <div class="mem mono">
+    <div class="head" style="font-family:Geist,system-ui"><h2 style="margin:0;font-size:inherit">Memória</h2></div>
+    <div class="memrow"><span>001003</span><span>00 00 0A</span></div>
+    <div class="memrow"><span>001006</span><span>03 20 1E</span></div>
+    <div class="memrow pc"><span>001009</span><span>4B 10 10 2F</span></div>
+    <div class="memrow"><span>00100D</span><span>01 00 03</span></div>
+  </div>
+</div>
+
+<div class="note">
+  <h1>Prévia: painel de velocidade acima dos registradores</h1>
+  <p>Linha de cima: velocidades prontas (1, 10, 100, 5000, 10000, MAX). Linha de baixo: o controle deslizante, em escala logarítmica, mais o número editável.</p>
+  <p>Digite um número (1–10000) ou <code>max</code> e aperte Enter: o controle vai junto. Arraste o controle: o número muda. Clique numa velocidade pronta: os dois mudam, e o botão fica aceso quando a velocidade bate com ele.</p>
+  <p>O último ponto do controle é MAX. Os botões da barra de cima (Voltar, Continuar) só mostram onde T1 e T8 ficariam; aqui eles não fazem nada, exceto Continuar, que alterna para Pausar.</p>
+</div>
+
+<script>
+  const PRESETS = [1, 10, 100, 5000, 10000, "MAX"];
+  const MAXPOS = 101;               // the slider's last notch
+  let speed = 100;
+
+  const toPos = v => v === "MAX" ? MAXPOS : Math.round(Math.log10(v) / 4 * 100);
+  const fromPos = p => p >= MAXPOS ? "MAX" : Math.max(1, Math.min(10000, Math.round(10 ** (p / 100 * 4))));
+  const label = v => v === "MAX" ? "MAX" : String(v);
+
+  const presets = document.getElementById("presets");
+  PRESETS.forEach(p => {
+    const b = document.createElement("button");
+    b.className = "preset mono"; b.textContent = label(p); b.type = "button";
+    b.onclick = () => set(p);
+    presets.appendChild(b);
+  });
+  const slider = document.getElementById("slider"), num = document.getElementById("num"), readout = document.getElementById("readout");
+
+  function set(v) {
+    speed = v;
+    slider.value = toPos(v);
+    num.value = label(v);
+    readout.textContent = v === "MAX" ? "MAX (sem espera)" : `${v} instr/s`;
+    slider.setAttribute("aria-valuetext", readout.textContent);
+    [...presets.children].forEach((b, i) => b.setAttribute("aria-pressed", String(PRESETS[i] === v)));
+  }
+  slider.oninput = () => set(fromPos(+slider.value));
+  function commit() {
+    const raw = num.value.trim().toUpperCase();
+    if (raw === "MAX") return set("MAX");
+    const n = parseInt(raw, 10);
+    if (Number.isFinite(n)) set(Math.max(1, Math.min(10000, n))); else set(speed);  // bad input: put the old value back
+  }
+  num.onchange = commit;
+  num.onkeydown = e => { if (e.key === "Enter") { commit(); num.blur(); } if (e.key === "Escape") { set(speed); num.blur(); } };
+  const go = document.getElementById("go");
+  go.onclick = () => go.textContent = go.textContent.includes("Continuar") ? "❚❚ Pausar" : "▶ Continuar";
+  set(100);
+</script>
+</body>
+</html>
