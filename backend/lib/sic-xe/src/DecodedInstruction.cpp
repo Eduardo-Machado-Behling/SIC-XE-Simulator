@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "IInstruction.hpp"
+#include "Interrupts.hpp"
 #include "InstructionSet.hpp"
 #include "architecture/ExecutionContext.hpp"
 #include "architecture/InstructionDescription.hpp"
@@ -86,7 +87,7 @@ DecodedInstruction::DecodedInstruction(RegisterAccessor& regs,
     const InstructionData* description = set.findByOpcode(opcode);
 
     if (description == nullptr) {
-        throw std::runtime_error("Unknown opcode");
+        throw interrupts::ProgramInterrupt(0, "Unknown opcode");
     }
 
     this->description = &description->description;
@@ -116,6 +117,9 @@ DecodedInstruction::DecodedInstruction(RegisterAccessor& regs,
                 break;
             case OperandType::RegisterImmediate:
                 m_operand = RegisterValueOperand{.r1 = r1, .v2 = r2};
+                break;
+            case OperandType::Value:   // SVC n: the service number is r1
+                m_operand = ValueOperand{.value = Word(static_cast<std::uint32_t>(r1))};
                 break;
             default:
                 throw std::runtime_error("Invalid operand type for format 2 instruction");

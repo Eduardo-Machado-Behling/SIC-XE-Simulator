@@ -16,6 +16,9 @@ public:
     void execute(std::unique_ptr<IEvent> event) override;
     void commit(std::unique_ptr<IEvent> event);
     bool undo();
+    // Undoes one completed instruction on the active path, never reaching below loor (a cursor()
+    // value). writes gets the inverse of each restored write, newest first. False: nothing to undo.
+    bool undo_instruction(std::size_t floor, nlohmann::json& writes);
     bool redo();
     nlohmann::json events_since(std::size_t index = 0) const;
 

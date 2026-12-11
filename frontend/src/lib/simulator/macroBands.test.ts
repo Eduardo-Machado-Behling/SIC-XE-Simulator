@@ -10,6 +10,7 @@ import {
     macroBands,
     macroViewForRun,
     NO_MACRO_VIEW,
+    outputLinesForSource,
     secondaryLineDecoration,
     selectedExpansionDecoration,
     sourceLineForOutput,
@@ -263,5 +264,22 @@ describe("editorDecorations with a selected expansion", () => {
         const edited = { ...context, view: clearMacroViewOnEdit(view, "main.asm") };
         expect(editorDecorations(MACRO_OUTPUT_FILE, edited).selectedLines).toBeNull();
         expect(editorDecorations("main.asm", edited).selectedLines).toBeNull();
+    });
+});
+
+describe("outputLinesForSource", () => {
+    it("gives every MASMAPRG.ASM line a call expanded into, ascending", () => {
+        expect(outputLinesForSource(report, 13)).toEqual([3, 4, 5, 6, 7]);
+        expect(outputLinesForSource(report, 14)).toEqual([8, 9, 10, 11]);
+    });
+
+    it("gives the one line of a copied source line", () => {
+        expect(outputLinesForSource(report, 1)).toEqual([1]);
+        expect(outputLinesForSource(report, 15)).toEqual([12]);
+    });
+
+    it("gives nothing for a source line with no output, such as a macro definition", () => {
+        expect(outputLinesForSource(report, 2)).toEqual([]);
+        expect(outputLinesForSource(report, 99)).toEqual([]);
     });
 });

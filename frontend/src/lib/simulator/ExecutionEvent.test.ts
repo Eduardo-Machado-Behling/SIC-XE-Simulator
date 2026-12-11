@@ -132,3 +132,52 @@ describe("ProgramHalted, InputRequested and DeviceWrite events", () => {
         expect(() => normalizeExecutionEvent({ type: "InputRequested", device: "F1" })).toThrow(TypeError);
     });
 });
+
+describe("StepBack events", () => {
+    it("are accepted with their writes normalized", () => {
+        const event = normalizeExecutionEvent({
+            type: "StepBack",
+            writes: [{ type: "RegisterWrite", name: "A", value: [0, 0, 0], old_value: [0, 0, 5] }],
+        });
+
+        expect(event).toEqual({
+            type: "StepBack",
+            writes: [{
+                type: "RegisterWrite", name: "A", bytes: [0, 0, 0], value: 0, old_bytes: [0, 0, 5], old_value: 5,
+            }],
+        });
+    });
+
+    it("are rejected without a writes array or with an unknown write", () => {
+        expect(() => normalizeExecutionEvent({ type: "StepBack" })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "StepBack", writes: [{ type: "Nope" }] })).toThrow(TypeError);
+    });
+});
+
+describe("BreakpointHit events", () => {
+    it("are accepted with their address", () => {
+        expect(normalizeExecutionEvent({ type: "BreakpointHit", address: 6 })).toEqual({ type: "BreakpointHit", address: 6 });
+    });
+
+    it("are rejected without a valid address", () => {
+        expect(() => normalizeExecutionEvent({ type: "BreakpointHit" })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "BreakpointHit", address: -1 })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "BreakpointHit", address: "6" })).toThrow(TypeError);
+    });
+});
+
+describe("InterruptTaken and CpuIdle events", () => {
+    it("are accepted", () => {
+        expect(normalizeExecutionEvent({ type: "InterruptTaken", class: 4, icode: 15, from: 4, to: 1024 })).toEqual({
+            type: "InterruptTaken", class: 4, icode: 15, from: 4, to: 1024,
+        });
+        expect(normalizeExecutionEvent({ type: "CpuIdle" })).toEqual({ type: "CpuIdle" });
+    });
+
+    it("are rejected when a field is missing or out of range", () => {
+        expect(() => normalizeExecutionEvent({ type: "InterruptTaken", class: 5, icode: 0, from: 0, to: 0 })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "InterruptTaken", class: 1, icode: 256, from: 0, to: 0 })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "InterruptTaken", class: 1, icode: 0, from: -1, to: 0 })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "InterruptTaken", class: 1, icode: 0, from: 0 })).toThrow(TypeError);
+    });
+});

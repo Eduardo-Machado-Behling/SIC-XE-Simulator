@@ -1,6 +1,8 @@
 import { LoadProjectResponse, SimulatorTransport } from "@/lib/transport/SimulatorTransport";
 import { WebTransport } from "@/lib/transport/WebTransport";
 import { ExecutionEvent } from "@/lib/simulator/ExecutionEvent";
+import { expandStepBack } from "@/lib/simulator/stepBack";
+import type { BreakpointSpec } from "@/lib/simulator/breakpoints";
 import { RegisterState } from "@/components/RegisterTable";
 import { Dispatch, SetStateAction } from "react";
 import { simulatorBaseUrl } from "@/lib/transport/urls";
@@ -31,9 +33,17 @@ export class Simulator {
     public async poke(address: number, bytes: number[]): Promise<ExecutionEvent[]> {
         return this.transport!.poke(address, bytes);
     }
-    /** Raises the I/O interrupt of device `device`. */
-    public async interrupt(device: number): Promise<void> {
+    public async stepBack(): Promise<ExecutionEvent[]> {
+        return expandStepBack(await this.transport!.stepBack());
+    }
+    public async setBreakpoints(specs: BreakpointSpec[]): Promise<number[]> {
+        return this.transport!.setBreakpoints(specs);
+    }
+    public async interrupt(device: number): Promise<{ pending: number; events: ExecutionEvent[] }> {
         return this.transport!.interrupt(device);
+    }
+    public async timerBase(instructions: number): Promise<ExecutionEvent[]> {
+        return this.transport!.timerBase(instructions);
     }
     public async reset(): Promise<ExecutionEvent[]> {
         return this.transport!.reset();

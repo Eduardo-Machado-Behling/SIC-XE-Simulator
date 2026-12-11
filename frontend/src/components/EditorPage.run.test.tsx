@@ -15,6 +15,7 @@ const fake = vi.hoisted(() => ({
     loadFile: vi.fn(),
     step: vi.fn(),
     input: vi.fn(),
+    stepBack: vi.fn(),
     reset: vi.fn(),
     clear: vi.fn(),
     resolve: vi.fn(),
@@ -366,5 +367,127 @@ describe("EditorPage input for RD", () => {
         await waitFor(() => expect(term.props.inputPrompt).toBe("F1"));
         await user.click(button("Reset"));
         await waitFor(() => expect(term.props.inputPrompt ?? null).toBeNull());
+    });
+});
+
+const stepBackEvents = (): ExecutionEvent[] => [
+    { type: "StepBack", writes: [pcWrite(0)] },
+    pcWrite(0),
+    { type: "InstructionFetched", address: 0, bytes: [0, 0, 0], value: 0, preview: true },
+];
+
+describe("EditorPage Step Back", () => {
+    beforeEach(() => {
+        term.logs = [];
+        term.written = [];
+        term.events = [];
+        term.props = {};
+        fake.loadProject.mockResolvedValue({
+            project: { id: "demo", name: "Demo", architecture: "SIC/XE", files: { "main.asm": "FIRST START 1000" } },
+            arch: ARCH,
+        });
+        fake.setFile.mockResolvedValue(undefined);
+        fake.loadFile.mockResolvedValue([]);
+        fake.reset.mockResolvedValue([]);
+        fake.step.mockResolvedValue([]);
+        fake.input.mockResolvedValue([]);
+        fake.stepBack.mockResolvedValue(stepBackEvents());
+        vi.spyOn(console, "log").mockImplementation(() => {});
+        vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        for (const fn of Object.values(fake)) fn.mockReset();
+    });
+
+    const stepBackButton = () => screen.getByRole("button", { name: "Step back" }) as HTMLButtonElement;
+
+    it("is off after Run, on after a Step, and off again once that step is undone", async () => {
+        const user = await openPage();
+        await run(user);
+        expect(stepBackButton().disabled).toBe(true);
+
+        fake.step.mockResolvedValueOnce(instruction(3));
+        await user.click(button("Step"));
+        await waitFor(() => expect(stepBackButton().disabled).toBe(false));
+
+        await user.click(stepBackButton());
+        await waitFor(() => expect(fake.stepBack).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(stepBackButton().disabled).toBe(true));
+        expect(term.logs.map((log) => log.text)).toContain("Stepping back one instruction");
+    });
+
+    it("counts every instruction of a run, and a reset starts again", async () => {
+        const user = await openPage();
+        await run(user);
+        fake.step.mockResolvedValueOnce([...instruction(3), ...instruction(6), halted()]);
+        await user.click(button("Continue"));
+        await waitFor(() => expect(button("Continue")).toBeTruthy());
+        await waitFor(() => expect(stepBackButton().disabled).toBe(false));
+
+        await user.click(button("Reset"));
+        await waitFor(() => expect(stepBackButton().disabled).toBe(true));
+    });
+
+    it("is off while the program runs", async () => {
+        const user = await openPage();
+        await run(user);
+        fake.step.mockResolvedValueOnce(instruction(3));
+        await user.click(button("Step"));
+        await waitFor(() => expect(stepBackButton().disabled).toBe(false));
+
+        const response = deferred<ExecutionEvent[]>();
+        fake.step.mockReturnValueOnce(response.promise);
+        await user.click(button("Continue"));
+        await waitFor(() => expect(fake.step).toHaveBeenCalledTimes(2));
+        expect(stepBackButton().disabled).toBe(true);
+        await act(async () => response.resolve([...instruction(6), halted()]));
+        await waitFor(() => expect(button("Continue")).toBeTruthy());
+    });
+
+    it("answers F7 and the back command", async () => {
+        const user = await openPage();
+        await run(user);
+        fake.step.mockResolvedValue(instruction(3));
+        await user.click(button("Step"));
+        await user.click(button("Step"));
+        await waitFor(() => expect(stepBackButton().disabled).toBe(false));
+
+        await user.keyboard("{F7}");
+        await waitFor(() => expect(fake.stepBack).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(stepBackButton().disabled).toBe(false));   // one step is still undoable
+
+        act(() => term.props.onCommand?.("back", {}));
+        await waitFor(() => expect(fake.stepBack).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(stepBackButton().disabled).toBe(true));
+
+        await user.keyboard("{F7}");                                          // nothing left: ignored
+        expect(fake.stepBack).toHaveBeenCalledTimes(2);
+    });
+
+    it("leaves input mode when the waiting RD is undone", async () => {
+        const user = await openPage();
+        await run(user);
+        fake.step.mockResolvedValueOnce([...instruction(3), wantsInput()]);
+        await user.click(button("Step"));
+        await waitFor(() => expect(term.props.inputPrompt).toBe("F1"));
+
+        await user.click(stepBackButton());
+        await waitFor(() => expect(fake.stepBack).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(term.props.inputPrompt ?? null).toBeNull());
+    });
+
+    it("shows a refused step back as an error and keeps the depth", async () => {
+        const user = await openPage();
+        await run(user);
+        fake.step.mockResolvedValueOnce(instruction(3));
+        await user.click(button("Step"));
+        await waitFor(() => expect(stepBackButton().disabled).toBe(false));
+
+        fake.stepBack.mockRejectedValueOnce(new Error("nothing to step back"));
+        await user.click(stepBackButton());
+        await waitFor(() => expect(term.logs.some((log) => log.level === "error" && /nothing to step back/.test(log.text))).toBe(true));
+        expect(stepBackButton().disabled).toBe(false);
     });
 });

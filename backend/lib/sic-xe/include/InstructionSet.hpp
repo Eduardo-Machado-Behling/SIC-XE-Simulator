@@ -97,7 +97,7 @@ private:
     SubFInstruction m_subf;
     SubRInstruction m_subr;
 
-    // SvcInstruction m_svc;
+    SvcInstruction m_svc;
 
     TdInstruction m_td;
     TioInstruction m_tio;

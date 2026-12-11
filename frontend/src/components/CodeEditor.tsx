@@ -49,6 +49,10 @@ export type CodeEditorProps = {
     selectedLines?: LineRange | null;
     /** Called with the index in `bands` of the band the user clicked. */
     onBandClick?: (index: number) => void;
+    /** 1-based lines with a breakpoint, drawn as a red dot in the glyph margin. */
+    breakpointLines?: number[];
+    /** Called with the line the user clicked in the glyph margin. Omit for files that take none. */
+    onToggleBreakpoint?: (line: number) => void;
     /** Extra controls at the right end of the tab bar. */
     headerActions?: ReactNode;
     /** Called with the new content on every edit. */
@@ -60,6 +64,8 @@ export type CodeEditorProps = {
     /** Blocks edits and shows the generated badge in the tab header. */
     readOnly?: boolean;
 };
+
+const NO_LINES: number[] = [];
 
 // ============================================================
 // CodeEditor
@@ -78,6 +84,8 @@ export function CodeEditor({
     secondaryLine = null,
     selectedLines = null,
     onBandClick,
+    breakpointLines = NO_LINES,
+    onToggleBreakpoint,
     headerActions,
     onCloseTab,
     onMount,
@@ -149,6 +157,37 @@ export function CodeEditor({
     }, [editorInstance, monacoInstance, executingAddress, executingLine, language]);
 
     useEffect(() => {
+        if (!editorInstance || !monacoInstance || breakpointLines.length === 0) return;
+        const model = editorInstance.getModel();
+        if (!model || model.isDisposed()) return;
+
+        const decorations = editorInstance.createDecorationsCollection(
+            breakpointLines
+                .filter((line) => line <= model.getLineCount())
+                .map((line) => ({
+                    range: new monacoInstance.Range(line, 1, line, 1),
+                    options: {
+                        glyphMarginClassName: "sicxe-breakpoint-glyph",
+                        glyphMarginHoverMessage: { value: t("editor.breakpoint") },
+                    },
+                })),
+        );
+        return () => decorations.clear();
+    }, [breakpointLines, editorInstance, monacoInstance, t]);
+
+    useEffect(() => {
+        if (!editorInstance || !monacoInstance || !onToggleBreakpoint) return;
+        const listener = editorInstance.onMouseDown((event) => {
+            const line = event.target.position?.lineNumber;
+            if (!event.event.leftButton || line === undefined) return;
+            if (event.target.type === monacoInstance.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) {
+                onToggleBreakpoint(line);
+            }
+        });
+        return () => listener.dispose();
+    }, [editorInstance, monacoInstance, onToggleBreakpoint]);
+
+    useEffect(() => {
         if (!editorInstance || bands.length === 0) return;
         const decorations = editorInstance.createDecorationsCollection(bandDecorations(bands));
         return () => decorations.clear();
@@ -183,11 +222,13 @@ export function CodeEditor({
         const listener = editorInstance.onMouseDown((event) => {
             const line = event.target.position?.lineNumber;
             if (!event.event.leftButton || line === undefined) return;
+            // The glyph margin toggles a breakpoint; it must not also pick a band.
+            if (monacoInstance && event.target.type === monacoInstance.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) return;
             const index = bandAt(bands, line);
             if (index >= 0) onBandClick(index);
         });
         return () => listener.dispose();
-    }, [bands, editorInstance, onBandClick]);
+    }, [bands, editorInstance, monacoInstance, onBandClick]);
     return (
         <section
             className="

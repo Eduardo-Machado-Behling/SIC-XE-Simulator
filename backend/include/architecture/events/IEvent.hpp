@@ -12,6 +12,11 @@ struct IEvent {
     virtual void commit(EventState& state) = 0;
     virtual void restore(EventState& state) = 0;
     virtual nlohmann::json serialize() const = 0;
+
+    // Step back undoes one instruction: it starts at a (non-preview) fetch and ends at its execution.
+    // Virtual calls rather than dynamic_cast: the DLL creates these objects.
+    virtual bool starts_instruction() const noexcept { return false; }
+    virtual bool ends_instruction() const noexcept { return false; }
 };
 
 } // namespace architecture::events

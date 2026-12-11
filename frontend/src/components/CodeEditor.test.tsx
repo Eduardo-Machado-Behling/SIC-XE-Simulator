@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { CodeEditor } from "./CodeEditor";
@@ -26,5 +26,65 @@ describe("CodeEditor theme", () => {
         };
         (props.beforeMount as (m: unknown) => void)(monaco);
         expect(defineTheme).toHaveBeenCalledWith("sicxe-dark", expect.anything());
+    });
+});
+
+describe("CodeEditor breakpoints", () => {
+    // A fake Monaco instance: the decorations it was given and the mouse handlers it was handed.
+    function mount(extra: Partial<React.ComponentProps<typeof CodeEditor>>) {
+        const decorations: unknown[][] = [];
+        const mouseDown: ((event: unknown) => void)[] = [];
+        const model = { isDisposed: () => false, getLineCount: () => 10, getLanguageId: () => "sicxe" };
+        const editor = {
+            getModel: () => model,
+            createDecorationsCollection: (items: unknown[] = []) => {
+                decorations.push(items);
+                return { set: () => {}, clear: () => {} };
+            },
+            onMouseDown: (handler: (event: unknown) => void) => {
+                mouseDown.push(handler);
+                return { dispose: () => {} };
+            },
+            revealLineInCenterIfOutsideViewport: () => {},
+        };
+        const monaco = {
+            Range: class { constructor(public a: number, public b: number, public c: number, public d: number) {} },
+            editor: { MouseTargetType: { GUTTER_GLYPH_MARGIN: 2, CONTENT_TEXT: 6 }, OverviewRulerLane: { Left: 1 }, setModelLanguage: () => {} },
+        };
+        render(<CodeEditor path="main.asm" value="" language="sicxe" onChange={() => {}} {...extra} />);
+        act(() => (editors.at(-1)!.onMount as (e: unknown, m: unknown) => void)(editor, monaco));
+        const click = (type: number, line = 4) =>
+            mouseDown.forEach((handler) => handler({ event: { leftButton: true }, target: { type, position: { lineNumber: line } } }));
+        return { decorations, click };
+    }
+
+    it("draws a dot in the glyph margin for each breakpoint line, skipping lines past the end", () => {
+        const { decorations } = mount({ breakpointLines: [3, 12] });
+        const dots = decorations.flat() as { options: { glyphMarginClassName: string } }[];
+        expect(dots).toHaveLength(1);
+        expect(dots[0].options.glyphMarginClassName).toBe("sicxe-breakpoint-glyph");
+    });
+
+    it("toggles the line of a left click in the glyph margin, and only there", () => {
+        const onToggleBreakpoint = vi.fn();
+        const { click } = mount({ onToggleBreakpoint });
+        click(6);
+        expect(onToggleBreakpoint).not.toHaveBeenCalled();
+        click(2, 4);
+        expect(onToggleBreakpoint).toHaveBeenCalledWith(4);
+    });
+
+    it("does not pick a macro band when the glyph margin is clicked", () => {
+        const onBandClick = vi.fn();
+        const { click } = mount({ onBandClick, bands: [{ from: 3, to: 6, colorIndex: 0, label: "x" }] });
+        click(2, 4);
+        expect(onBandClick).not.toHaveBeenCalled();
+        click(6, 4);
+        expect(onBandClick).toHaveBeenCalledWith(0);
+    });
+
+    it("has no toggle without onToggleBreakpoint", () => {
+        const { click } = mount({});
+        expect(() => click(2)).not.toThrow();
     });
 });

@@ -1,5 +1,7 @@
 #include "Simulator.hpp"
 
+#include "architecture/events/StepBack.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <optional>
@@ -13,6 +15,7 @@ const Project& Simulator::load_project(Project project) {
 
     // A new project establishes a new simulator-state baseline.
     m_eventManager.clear();
+    m_stepBackFloor = 0;
     m_memory.clear();
     m_registers.deallocate_all();
 
@@ -41,6 +44,7 @@ EventBatch Simulator::load_files(const std::vector<std::string>& filepaths, std:
     // A Run starts a new program, so undo never reaches back past it; without this
     // the log (with a 1 MiB memory snapshot per Run) only grows.
     m_eventManager.clear();
+    m_stepBackFloor = 0;
     const std::size_t from = 0;
 
     if (!m_hasCurrentProject)
@@ -61,6 +65,7 @@ EventBatch Simulator::load_files(const std::vector<std::string>& filepaths, std:
     }
 
     m_architectureManager.get()->load_files(files, static_cast<std::uint32_t>(loadAddress), relocateInLinker);
+    m_stepBackFloor = m_eventManager.cursor();
 
     const std::size_t to = m_eventManager.size();
     return {from, to, m_eventManager.events_since(from)};
@@ -88,6 +93,7 @@ EventBatch Simulator::reset() {
     const std::size_t from = m_eventManager.size();
     arch->reset();
     arch->consume_events(); // Drain legacy notifications during migration.
+    m_stepBackFloor = m_eventManager.cursor();
 
     const std::size_t to = m_eventManager.size();
     return {from, to, m_eventManager.events_since(from)};
@@ -102,6 +108,8 @@ EventBatch Simulator::clear() {
         m_registers.clear();
     }
 
+    m_stepBackFloor = m_eventManager.cursor();
+
     const std::size_t to = m_eventManager.size();
     return {from, to, m_eventManager.events_since(from)};
 }
@@ -115,6 +123,38 @@ EventBatch Simulator::step(std::size_t count) {
 
     const std::size_t from = m_eventManager.size();
     arch->step(count);
+    arch->consume_events(); // Drain legacy notifications during migration.
+
+    const std::size_t to = m_eventManager.size();
+    return {from, to, m_eventManager.events_since(from)};
+}
+
+nlohmann::json Simulator::set_breakpoints(const std::vector<BreakpointSpec>& specs) {
+    IArchitecture* arch = m_architectureManager.get();
+
+    if (!arch) {
+        throw std::runtime_error("No architecture is loaded");
+    }
+
+    return {{"addresses", arch->set_breakpoints(specs)}};
+}
+
+EventBatch Simulator::step_back() {
+    IArchitecture* arch = m_architectureManager.get();
+
+    if (!arch) {
+        throw std::runtime_error("No architecture is loaded");
+    }
+
+    const std::size_t from = m_eventManager.size();
+    nlohmann::json writes = nlohmann::json::array();
+    if (!m_eventManager.undo_instruction(m_stepBackFloor, writes))
+        throw std::runtime_error("nothing to step back");
+
+    // The StepBack event comes before the preview fetch the architecture adds: a client
+    // highlights the last InstructionFetched.
+    m_eventManager.execute(std::make_unique<architecture::events::StepBack>(std::move(writes)));
+    arch->instruction_undone();
     arch->consume_events(); // Drain legacy notifications during migration.
 
     const std::size_t to = m_eventManager.size();
@@ -258,7 +298,33 @@ EventBatch Simulator::input(const std::string& text) {
 
     const std::size_t from = m_eventManager.size();
     arch->provide_input(bytes);
+    arch->raise_io(0xF1);   // typed input is a signal of device F1 (channel F)
 
+    const std::size_t to = m_eventManager.size();
+    return {from, to, m_eventManager.events_since(from)};
+}
+
+nlohmann::json Simulator::interrupt(std::uint8_t device) {
+    IArchitecture* arch = m_architectureManager.get();
+
+    if (!arch) {
+        throw std::runtime_error("No architecture is loaded");
+    }
+
+    const std::size_t from = m_eventManager.size();
+    const std::uint32_t pending = arch->raise_io(device);
+    return {{"pending", pending}, {"events", m_eventManager.events_since(from)}};
+}
+
+EventBatch Simulator::timer_base(std::uint32_t instructions) {
+    IArchitecture* arch = m_architectureManager.get();
+
+    if (!arch) {
+        throw std::runtime_error("No architecture is loaded");
+    }
+
+    const std::size_t from = m_eventManager.size();
+    arch->set_timer_base(instructions);
     const std::size_t to = m_eventManager.size();
     return {from, to, m_eventManager.events_since(from)};
 }

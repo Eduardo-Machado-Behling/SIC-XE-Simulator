@@ -13,6 +13,13 @@
 #include "memory/MemoryAccessor.hpp"
 #include "memory/RegisterAccessor.hpp"
 
+// Breakpoints by file and source line: the lines of `file` (of its assembly text) whose first
+// instruction the run must stop before.
+struct BreakpointSpec {
+    std::string file;
+    std::vector<std::size_t> lines;
+};
+
 // One file of a program to load: its project path and its text.
 struct SourceFile {
     std::string path;
@@ -42,6 +49,14 @@ public:
     // is waiting for input. Returns the number of instructions executed.
     virtual std::size_t step(std::size_t count) = 0;
 
+    // The host undid the last instruction's events: bring the architecture's own state back too
+    // (the halted flag, an input byte RD took) and show the next instruction again.
+    virtual void instruction_undone() = 0;
+
+    // Stores the specs, resolves them to instruction addresses (the lowest of each spec) and
+    // returns those, ascending. The architecture resolves them again after every load.
+    virtual std::vector<std::uint32_t> set_breakpoints(const std::vector<BreakpointSpec>& specs) = 0;
+
     // Queues bytes for the input device; RD reads them in order.
     virtual void provide_input(const std::vector<std::uint8_t>& bytes) = 0;
 
@@ -56,6 +71,13 @@ public:
     virtual void detach_device(std::uint8_t device) = 0;
     virtual void set_device(std::uint8_t device, std::uint8_t value) = 0;
     virtual std::vector<AttachedDeviceInfo> attached_devices() const = 0;
+    // A device signals the CPU: the I/O interrupt of its channel (the high hex digit of its number)
+    // becomes pending, and is taken at the next instruction boundary if class IV is unmasked.
+    // Returns the pending set after the signal (the architecture's own bit layout).
+    virtual std::uint32_t raise_io(std::uint8_t device) = 0;
+
+    // The interval timer decreases by 1 after every `n` executed instructions (its "millisecond").
+    virtual void set_timer_base(std::uint32_t n) = 0;
 
     virtual std::vector<ExecutionEvent> consume_events() = 0;
 

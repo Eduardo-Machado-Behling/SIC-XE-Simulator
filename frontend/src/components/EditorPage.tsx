@@ -3,7 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Group, Panel, Separator } from "react-resizable-panels";
-import { Eraser, FastForward, LayoutList, PanelRightClose, PanelRightOpen, Pause, Play, Plus, RotateCcw, StepForward } from "lucide-react";
+import { Eraser, FastForward, LayoutList, PanelRightClose, PanelRightOpen, Pause, Play, Plus, RotateCcw, StepBack, StepForward, Trash2 } from "lucide-react";
+import {
+    breakpointSpecs,
+    readBreakpoints,
+    toggleBreakpoint,
+    writeBreakpoints,
+    type Breakpoint,
+} from "@/lib/simulator/breakpoints";
+import { nextStepBackDepth } from "@/lib/simulator/stepBack";
 
 import { FileExplorer, type FileNode } from "@/components/FileExplorer";
 import { CodeEditor } from "@/components/CodeEditor";
@@ -41,6 +49,7 @@ import { simulatorWebSocketUrl } from "@/lib/transport/urls";
 import { Project } from "@/lib/simulator/Project";
 import { defaultProjectFiles } from "@/lib/simulator/defaultProjectFiles";
 import { readLinkSettings, writeLinkSettings } from "@/lib/simulator/linkSettings";
+import { DEFAULT_TIMER_BASE, readTimerBase, writeTimerBase } from "@/lib/simulator/timerSettings";
 import { generatedTabs, macroReportsBySource, type GeneratedTabId } from "@/lib/simulator/generatedOutputs";
 import { linkBands, sectionStartLine } from "@/lib/simulator/linkBands";
 import {
@@ -218,6 +227,11 @@ export default function EditorPage({ projectId }: PageProps) {
     const [linkSet, setLinkSet] = useState<string[]>([]);
     // What the last Run produced, per file: macro outputs and the link report (.obj, .out).
     const [macroReports, setMacroReports] = useState<Record<string, MacroReport>>({});
+    // Breakpoints by file and editor line; whether a Run has loaded a program they can resolve against.
+    const [breakpoints, setBreakpoints] = useState<Breakpoint[]>([]);
+    const programLoadedRef = useRef(false);
+    // What the last batch that hit a breakpoint reported, for the line the run loop prints.
+    const breakpointStopRef = useRef<string | null>(null);
     const [linkReport, setLinkReport] = useState<LinkReport | null>(null);
     const [generatedTab, setGeneratedTab] = useState<GeneratedTabId>("macro");
     // The source line of the Linker trace step last clicked, lit in its file.
@@ -265,12 +279,16 @@ export default function EditorPage({ projectId }: PageProps) {
 
     // Instructions per second of a continuous run; the run loop reads it every frame.
     const [speed, setSpeed] = useState<Speed>(DEFAULT_SPEED);
-    const speedRef = useRef<Speed>(DEFAULT_SPEED);
+    // Instructions per interval-timer millisecond (CPU tab, Interrupts section).
+    const [timerBase, setTimerBase] = useState(DEFAULT_TIMER_BASE);
+    // Instructions executed since the last load, reset or clear: how far Step Back can go.
+    const [stepBackDepth, setStepBackDepth] = useState(0);    const speedRef = useRef<Speed>(DEFAULT_SPEED);
     useEffect(() => {
         speedRef.current = speed;
     }, [speed]);
     // A continuous run (Continue until HALT, Pause, an error or a wait for input).
     const [running, setRunning] = useState(false);
+    const canStepBack = stepBackDepth > 0 && !running;
     const runLoopRef = useRef<RunLoop | null>(null);
     // The program is waiting for a line on device F1 (an RD with nothing queued).
     const [waitingInput, setWaitingInput] = useState(false);
@@ -333,6 +351,7 @@ export default function EditorPage({ projectId }: PageProps) {
     const applyExecutionEvents = useCallback((events: ExecutionEvent[], animateInstruction = true, running = false) => {
         simulator.resolve(events, setMemory, setRegisters);
         if (ppuHardwareRef.current && eventsTouchPpu(events, ppuHardwareRef.current)) setPpuRevision((revision) => revision + 1);
+        setStepBackDepth((depth) => nextStepBackDepth(depth, events));
         if (events.some((event) => event.type === "ProgramAssembled" || event.type === "ProgramCleared")) {
             setSymbols(symbolsFromEvents(events));
             setLiterals(literalsFromEvents(events));
@@ -475,6 +494,9 @@ export default function EditorPage({ projectId }: PageProps) {
                 }
 
                 setProject(projectToLoad);
+                setBreakpoints(readBreakpoints(projectToLoad.id));
+                setTimerBase(readTimerBase(projectToLoad.id));
+                programLoadedRef.current = false;
                 const link = readLinkSettings(projectToLoad.id);
                 setLinkSet(link.linkSet);
                 setLoadAddressText(link.loadAddress.toString(16).toUpperCase());
@@ -570,7 +592,11 @@ export default function EditorPage({ projectId }: PageProps) {
 
     // The bottom panel's selected tab, for the Controller: keys count while Screen is maximised.
     const [bottomTab, setBottomTab] = useState("terminal");
-    const toolDevices = useToolDevices({ simulator, tools, maximizedOnScreen: maximized && bottomTab === "screen" });
+    const toolDevices = useToolDevices({
+        simulator, tools, maximizedOnScreen: maximized && bottomTab === "screen",
+        // The answer to an `interrupt` says what changed (PEND, an interrupt taken): show it.
+        onEvents: (events) => applyExecutionEvents(events, false, true),
+    });
     const { programLoaded, clockTick } = toolDevices;
 
     const addTool = useCallback((kind: string) => {
@@ -642,6 +668,12 @@ export default function EditorPage({ projectId }: PageProps) {
     // The right pane: the open file's MASMAPRG.ASM, its .obj, and the linked .out (from every file).
     const paneTabs = generatedTabs(activeFile, macroReports, linkReport);
     const paneShown = paneTabs.length > 0 && showMacroOutput;
+    // Breakpoints are set on editable source files only, never on the generated outputs.
+    const activeBreakpointLines = useMemo(
+        () => breakpoints.filter((bp) => bp.file === activeFile).map((bp) => bp.line),
+        [activeFile, breakpoints],
+    );
+    const canToggleBreakpoint = activeLanguage === "sicxe" && !isGeneratedFile(activeFile);
 
     // A click on an expansion row reveals it in both panes, opening the split
     // view first when it is hidden. The request stays pending until the editors
@@ -915,6 +947,45 @@ export default function EditorPage({ projectId }: PageProps) {
         await runLoopRef.current?.pause();
     }, []);
 
+    // Tells the backend where the breakpoints are, once a program is loaded (it resolves them to
+    // addresses itself, and again after every load).
+    const sendBreakpoints = useCallback(async (list: Breakpoint[], reports: Record<string, MacroReport>) => {
+        if (!programLoadedRef.current) return;
+        try {
+            await simulator.setBreakpoints(breakpointSpecs(list, reports));
+        } catch (error) {
+            reportCommandError(error);
+        }
+    }, [reportCommandError, simulator]);
+
+    const changeBreakpoints = useCallback((next: Breakpoint[]) => {
+        setBreakpoints(next);
+        writeBreakpoints(project?.id ?? projectId, next);
+        void sendBreakpoints(next, macroReports);
+    }, [macroReports, project, projectId, sendBreakpoints]);
+
+    const toggleBreakpointAt = useCallback((line: number) => {
+        changeBreakpoints(toggleBreakpoint(breakpoints, { file: activeFile, line }));
+    }, [activeFile, breakpoints, changeBreakpoints]);
+
+    const clearBreakpoints = useCallback(() => changeBreakpoints([]), [changeBreakpoints]);
+
+    // The interval timer's time base lives in the CPU; it is sent once a program is loaded.
+    const sendTimerBase = useCallback(async (instructions: number) => {
+        if (!programLoadedRef.current) return;
+        try {
+            await simulator.timerBase(instructions);
+        } catch (error) {
+            reportCommandError(error);
+        }
+    }, [reportCommandError, simulator]);
+
+    const changeTimerBase = useCallback((instructions: number) => {
+        setTimerBase(instructions);
+        writeTimerBase(project?.id ?? projectId, instructions);
+        void sendTimerBase(instructions);
+    }, [project, projectId, sendTimerBase]);
+
     const run = useCallback(async () => {
         await stopRun();
         const linked = filesToLink(files, linkSet, activeFile, executionSourceFile, project?.architecture);
@@ -978,7 +1049,14 @@ export default function EditorPage({ projectId }: PageProps) {
                 applyExecutionEvents(await simulator.poke(ppuHardware.patterns, loadData.patterns), false);
                 applyExecutionEvents(await simulator.poke(ppuHardware.palettes, loadData.palettes), false);
             }
+
+            // The backend resolves the breakpoints against what this Run loaded.
+            programLoadedRef.current = true;
+            await sendBreakpoints(breakpoints, macroReportsBySource(steps, startFile));
+            // A load starts the CPU again: tell it the timer's time base too.
+            await sendTimerBase(timerBase);
         } catch (error) {
+            programLoadedRef.current = false;
             // The previous program's symbols no longer describe what is loaded.
             setSymbols(null);
             setLiterals(null);
@@ -995,7 +1073,7 @@ export default function EditorPage({ projectId }: PageProps) {
             reportCommandError(error);
             console.error("Run failed:", error);
         }
-    }, [activeFile, applyExecutionEvents, executionSourceFile, files, folders, languageClient, linkSet, loadAddress, project, ppuConfig, ppuHardware, projectId, programLoaded, relocateInLinker, reportCommandError, simulator, stopRun, t]);
+    }, [activeFile, applyExecutionEvents, breakpoints, executionSourceFile, files, folders, languageClient, linkSet, loadAddress, project, ppuConfig, ppuHardware, projectId, programLoaded, relocateInLinker, reportCommandError, sendBreakpoints, sendTimerBase, simulator, stopRun, t, timerBase]);
 
     // After a step or a reset, open the file the next instruction is in (a linked program
     // spans files). MASMAPRG.ASM of the Run's own file stays open when execution is there.
@@ -1061,8 +1139,26 @@ export default function EditorPage({ projectId }: PageProps) {
             apply: (events) => {
                 applyExecutionEvents(events, false, true);
                 followExecution(events);
-                const output = events.filter((event) => event.type === "DeviceWrite");
+                // Program output, the interrupts it takes and the CPU idling: never the per-instruction trace.
+                const output = events.filter((event) =>
+                    event.type === "DeviceWrite" || event.type === "InterruptTaken" || event.type === "CpuIdle");
                 if (output.length > 0) consoleHandleRef.current?.writeEvents(output);
+
+                // Where it stopped: the last fetch is the preview of the instruction not yet run,
+                // mapped to the source line like the editor highlight.
+                const hit = events.find((event) => event.type === "BreakpointHit");
+                if (hit?.type === "BreakpointHit") {
+                    const fetched = events.findLast((event) => event.type === "InstructionFetched");
+                    const loaded = fetched?.type === "InstructionFetched" ? fetched.source_file : undefined;
+                    const file = loaded ? renamedSinceRun.current.get(loaded) ?? loaded : executionSourceFile;
+                    const report = file ? macroReports[file] : undefined;
+                    let line = fetched?.type === "InstructionFetched" ? fetched.source_line : undefined;
+                    if (line !== undefined && report?.hasMacros) line = sourceLineForOutput(report, line) ?? line;
+                    breakpointStopRef.current = t("term.breakpointHit", {
+                        address: hit.address.toString(16).toUpperCase().padStart(6, "0"),
+                        where: file && line !== undefined ? `${file}:${line}` : "?",
+                    });
+                }
             },
             onStop: (reason, error) => {
                 setRunning(false);
@@ -1088,13 +1184,22 @@ export default function EditorPage({ projectId }: PageProps) {
                     case "limit":
                         log?.(t("term.autoPaused", { count: String(AUTO_PAUSE_AFTER) }), "warning");
                         break;
+                    case "breakpoint":
+                        log?.(breakpointStopRef.current ?? "Breakpoint", "warning");
+                        breakpointStopRef.current = null;
+                        break;
                     case "error":
-                        reportCommandError(error);
+                        // The CPU idles and nothing can wake it: a message in the user's language, no dialog.
+                        if (error instanceof Error && /CPU idle with I\/O interrupts masked/.test(error.message)) {
+                            log?.(t("term.idleMasked"), "error");
+                        } else {
+                            reportCommandError(error);
+                        }
                         break;
                 }
             },
         };
-    }, [applyExecutionEvents, followExecution, reportCommandError, t]);
+    }, [applyExecutionEvents, executionSourceFile, followExecution, macroReports, reportCommandError, t]);
 
     useEffect(() => () => runLoopRef.current?.dispose(), []);
     // The line typed for the program (device F1). It is sent as typed; the simulator rejects
@@ -1121,11 +1226,28 @@ export default function EditorPage({ projectId }: PageProps) {
         }
     }, [applyExecutionEvents, continueRun, reportCommandError, simulator]);
 
+    // Undoes the last executed instruction; the backend refuses when there is none.
+    const stepBack = useCallback(async () => {
+        if (runLoopRef.current?.running) return;
+        consoleHandleRef.current?.log(t("term.steppingBack"), "info");
+        try {
+            const events = await simulator.stepBack();
+            // The undone instruction may have been the one waiting for input.
+            setWaitingInput(false);
+            applyExecutionEvents(events);
+            followExecution(events);
+            consoleHandleRef.current?.writeEvents(events);
+        } catch (error) {
+            reportCommandError(error);
+        }
+    }, [applyExecutionEvents, followExecution, reportCommandError, simulator, t]);
+
     const reset = useCallback(async () => {
         await stopRun();
         if (instructionTimerRef.current) clearTimeout(instructionTimerRef.current);
         setConsumedMemory([]);
         consoleHandleRef.current?.log(t("term.resetting"), "warning");
+        setStepBackDepth(0);
         try {
             const steps = await simulator.reset();
             applyExecutionEvents(steps, false);
@@ -1142,6 +1264,8 @@ export default function EditorPage({ projectId }: PageProps) {
         if (instructionTimerRef.current) clearTimeout(instructionTimerRef.current);
         setConsumedMemory([]);
         consoleHandleRef.current?.log(t("term.clearing"), "warning");
+        setStepBackDepth(0);
+        programLoadedRef.current = false;
         try {
             const events = await simulator.clear();
             applyExecutionEvents(events, false);
@@ -1163,6 +1287,29 @@ export default function EditorPage({ projectId }: PageProps) {
 
     const handleConsoleCommand = useCallback(
         (command: string, handle: ConsoleHandle) => {
+            // interrupt <hex device>: a device signals the CPU, as the console and the tools will.
+            if (/^interrupt(\s|$)/.test(command)) {
+                const device = command.slice("interrupt".length).trim();
+                if (!/^[0-9a-fA-F]{1,2}$/.test(device)) {
+                    handle.log(t("term.interruptUsage"), "error");
+                    return;
+                }
+                const number = Number.parseInt(device, 16);
+                void (async () => {
+                    try {
+                        const answer = await simulator.interrupt(number);
+                        applyExecutionEvents(answer.events, false, true);
+                        handle.log(t("term.interruptRaised", {
+                            channel: (number >> 4).toString(16).toUpperCase(),
+                            pending: answer.pending.toString(16).toUpperCase().padStart(6, "0"),
+                        }), "info");
+                    } catch (error) {
+                        reportCommandError(error);
+                    }
+                })();
+                return;
+            }
+
             switch (command) {
                 case "help":
                     handle.log(t("term.commands"), "success");
@@ -1170,8 +1317,10 @@ export default function EditorPage({ projectId }: PageProps) {
                         [
                             ["run", t("term.helpRun")],
                             ["step", t("term.helpStep")],
+                            ["back", t("term.helpBack")],
                             ["continue", t("term.helpContinue")],
                             ["pause", t("term.helpPause")],
+                            ["interrupt <dev>", t("term.helpInterrupt")],
                             ["reset", t("term.helpReset")],
                             ["clear machine", t("term.helpClearMachine")],
                             ["clear", t("term.helpClear")],
@@ -1191,6 +1340,11 @@ export default function EditorPage({ projectId }: PageProps) {
                 case "step":
                     if (running) handle.log(t("term.running"), "warning");
                     else step();
+                    break;
+
+                case "back":
+                    if (running) handle.log(t("term.running"), "warning");
+                    else stepBack();
                     break;
 
                 case "continue":
@@ -1214,7 +1368,7 @@ export default function EditorPage({ projectId }: PageProps) {
                     break;
             }
         },
-        [run, step, reset, clearMachine, continueRun, pauseRun, running, t],
+        [run, step, stepBack, reset, clearMachine, continueRun, pauseRun, running, simulator, applyExecutionEvents, reportCommandError, t],
     );
 
     // --------------------------------------------------------
@@ -1226,9 +1380,10 @@ export default function EditorPage({ projectId }: PageProps) {
             const key = event.key.toLowerCase();
             const commandKey = event.ctrlKey || event.metaKey;
 
-            if (event.key === "F5" || event.key === "F8" || event.key === "F10") {
+            if (event.key === "F5" || event.key === "F7" || event.key === "F8" || event.key === "F10") {
                 event.preventDefault();
                 if (event.key === "F5") run();
+                else if (event.key === "F7") { if (canStepBack) stepBack(); }
                 else if (event.key === "F8") toggleRun();
                 else step();
                 return;
@@ -1275,7 +1430,7 @@ export default function EditorPage({ projectId }: PageProps) {
 
         window.addEventListener("keydown", handler);
         return () => window.removeEventListener("keydown", handler);
-    }, [activeFile, createFile, createFolder, renamePath, run, step, toggleRun, t]);
+    }, [activeFile, canStepBack, createFile, createFolder, renamePath, run, step, stepBack, toggleRun, t]);
 
     // --------------------------------------------------------
     // Loading / error states
@@ -1333,6 +1488,8 @@ export default function EditorPage({ projectId }: PageProps) {
                 linkVariant={relocateInLinker ? "linker-relocator" : "linker"}
                 onLinkVariantChange={(variant) => setRelocateInLinker(variant === "linker-relocator")}
                 onRun={run}
+                onStepBack={stepBack}
+                canStepBack={canStepBack}
                 onStep={step}
                 running={running}
                 onContinue={continueRun}
@@ -1376,6 +1533,8 @@ export default function EditorPage({ projectId }: PageProps) {
                                             executingLine={activeDecorations.executingLine}
                                             executingAddress={executingAddress}
                                             bands={activeDecorations.bands}
+                                            breakpointLines={activeBreakpointLines}
+                                            onToggleBreakpoint={canToggleBreakpoint ? toggleBreakpointAt : undefined}
                                             secondaryLine={activeDecorations.secondaryLine ?? (linkerLine?.file === activeFile ? linkerLine.line : null)}
                                             selectedLines={activeDecorations.selectedLines}
                                             onBandClick={macroOutput ? bandReveal.showOutputBand : undefined}
@@ -1485,7 +1644,7 @@ export default function EditorPage({ projectId }: PageProps) {
                     />
 
                     <Panel defaultSize="30%" minSize="20%" maxSize="70%" inert={maximized}>
-                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} literals={literals} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} speed={speed} onSpeedChange={setSpeed} tools={tools} toolContext={{ simulator, projectId: project.id, tools, interruptsUnavailable: toolDevices.interruptsUnavailable, controllerBytes: toolDevices.controllerBytes, clockStats: toolDevices.clockStats, memory, memorySize: arch?.memory.address_space_size ?? 1 << 20, ppuRevision }} onChangeTool={changeTool} onRemoveTool={removeTool} onAddToolClick={() => setFinder("add")} selectedTab={rightTab} onSelectTab={setRightTab} />
+                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} literals={literals} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} speed={speed} onSpeedChange={setSpeed} timerBase={timerBase} onTimerBaseChange={changeTimerBase} tools={tools} toolContext={{ simulator, projectId: project.id, tools, interruptsUnavailable: toolDevices.interruptsUnavailable, controllerBytes: toolDevices.controllerBytes, clockStats: toolDevices.clockStats, memory, memorySize: arch?.memory.address_space_size ?? 1 << 20, ppuRevision }} onChangeTool={changeTool} onRemoveTool={removeTool} onAddToolClick={() => setFinder("add")} selectedTab={rightTab} onSelectTab={setRightTab} />
                     </Panel>
                 </Group>
             </main>
@@ -1508,6 +1667,8 @@ export default function EditorPage({ projectId }: PageProps) {
                 emptyText={t("palette.empty")}
                 actions={[
                     { id: "run", label: t("palette.run"), shortcut: "F5", icon: Play, onSelect: run },
+                    { id: "clearBreakpoints", label: t("palette.clearBreakpoints"), icon: Trash2, onSelect: clearBreakpoints },
+                    { id: "stepBack", label: t("palette.stepBack"), shortcut: "F7", icon: StepBack, onSelect: () => { if (canStepBack) stepBack(); } },
                     { id: "step", label: t("palette.step"), shortcut: "F10", icon: StepForward, onSelect: step },
                     running
                         ? { id: "pause", label: t("palette.pause"), shortcut: "F8", icon: Pause, onSelect: pauseRun }

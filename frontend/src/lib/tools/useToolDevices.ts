@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import type { ExecutionEvent } from "@/lib/simulator/ExecutionEvent";
 import type { Simulator } from "@/lib/simulator/Simulator";
 import { createTicker, readClockConfig } from "@/lib/tools/clock";
 import {
@@ -34,8 +35,10 @@ export function useToolDevices(options: {
     tools: ToolInstance[];
     /** The bottom panel is maximised on its Screen tab: keys go to the controllers. */
     maximizedOnScreen: boolean;
+    /** The events an `interrupt` answered with (PEND changed, an interrupt was taken): show them. */
+    onEvents?: (events: ExecutionEvent[]) => void;
 }): ToolDevices {
-    const { simulator, tools, maximizedOnScreen } = options;
+    const { simulator, tools, maximizedOnScreen, onEvents } = options;
     const [controllerBytes, setControllerBytes] = useState<Record<string, number>>({});
     const [interruptsUnavailable, setInterruptsUnavailable] = useState(false);
 
@@ -51,7 +54,12 @@ export function useToolDevices(options: {
     const [clockStats, setClockStats] = useState<Record<string, { ticks: number; hz: number }>>({});
     const hasClock = tools.some((tool) => tool.kind === "clock");
 
-    useEffect(() => { latest.current = { tools, maximizedOnScreen }; });
+    const eventsRef = useRef(onEvents);
+    useEffect(() => { latest.current = { tools, maximizedOnScreen }; eventsRef.current = onEvents; });
+    const interrupt = useCallback(async (device: number) => {
+        const answer = await simulator.interrupt(device);
+        if (answer?.events?.length) eventsRef.current?.(answer.events);
+    }, [simulator]);
 
     const wanted = useCallback(() => {
         const result = new Map<number, "latch" | "clock">();
@@ -103,12 +111,12 @@ export function useToolDevices(options: {
             if (!ticker.due(now, config.hz) || unavailable.current) continue;
             const count = clockCounts.current.get(tool.id) ?? { ticks: 0, recent: 0 };
             clockCounts.current.set(tool.id, { ticks: count.ticks + 1, recent: count.recent + 1 });
-            queue.current = queue.current.then(() => simulator.interrupt(config.device)).catch(() => {
+            queue.current = queue.current.then(() => interrupt(config.device)).catch(() => {
                 unavailable.current = true;
                 setInterruptsUnavailable(true);
             });
         }
-    }, [simulator]);
+    }, [interrupt]);
 
     // The tab's counters refresh once a second: a re-render per tick would cost the run its speed.
     useEffect(() => {
@@ -141,7 +149,7 @@ export function useToolDevices(options: {
             queue.current = queue.current.then(async () => {
                 try {
                     if (changed) await simulator.device(`set ${device} ${hex2(byte)}`);
-                    if (signal && !unavailable.current) await simulator.interrupt(tool.config.device as number);
+                    if (signal && !unavailable.current) await interrupt(tool.config.device as number);
                 } catch (error) {
                     if (signal) {
                         unavailable.current = true;
@@ -151,7 +159,7 @@ export function useToolDevices(options: {
                 }
             });
         }
-    }, [simulator]);
+    }, [interrupt, simulator]);
 
     const scheduleFlush = useCallback(() => {
         if (frameId.current === null) frameId.current = requestAnimationFrame(flush);

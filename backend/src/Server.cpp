@@ -117,8 +117,31 @@ void Server::setup_http() {
     this->setup_http_api();
 }
 
+// The payload of `breakpoints`: an array of {"file": string, "lines": [integers >= 1]}.
+static std::vector<BreakpointSpec> parse_breakpoints(const std::string& text) {
+    const char* const problem = "breakpoints must be a JSON array of {file, lines}";
+    const json parsed = json::parse(text, nullptr, false);
+    if (!parsed.is_array())
+        throw std::runtime_error(problem);
+
+    std::vector<BreakpointSpec> specs;
+    for (const json& item : parsed) {
+        if (!item.is_object() || !item.contains("file") || !item["file"].is_string() ||
+            !item.contains("lines") || !item["lines"].is_array())
+            throw std::runtime_error(problem);
+        BreakpointSpec spec{item["file"].get<std::string>(), {}};
+        for (const json& line : item["lines"]) {
+            if (!line.is_number_integer() || line.get<long long>() < 1)
+                throw std::runtime_error(problem);
+            spec.lines.push_back(static_cast<std::size_t>(line.get<long long>()));
+        }
+        specs.push_back(std::move(spec));
+    }
+    return specs;
+}
+
 // TODO: this a Jerry-rig, a Jury-rig, a Makeshift solution, a MacGyver, a Quick fix, a Kludge, ...
-enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP, INPUT, DEVICE, POKE };
+enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP, INPUT, BACK, BREAKPOINTS, INTERRUPT, TIMERBASE, DEVICE, POKE };
 
 constexpr std::size_t MAX_STEP_COUNT = 10000;
 
@@ -137,6 +160,12 @@ const std::vector<std::pair<std::regex, Command>> patterns = {
     {std::regex{R"(^device(?: (.*))?$)"}, Command::DEVICE},
     // poke <hex address> <hex bytes>; the simulator parses the rest.
     {std::regex{R"(^poke(?: (.*))?$)"}, Command::POKE},
+    {std::regex{R"(^back$)"}, Command::BACK},
+    // interrupt <hex device>; timerbase <n>: the argument is checked in the handler, for its own message.
+    {std::regex{R"(^interrupt(?: (.*))?$)"}, Command::INTERRUPT},
+    {std::regex{R"(^timerbase(?: (.*))?$)"}, Command::TIMERBASE},
+    // breakpoints <json>: an array of {file, lines}, checked by parse_breakpoints.
+    {std::regex{R"(^breakpoints (.*)$)"}, Command::BREAKPOINTS},
 };
 
 void Server::setup_ws() {
@@ -254,6 +283,30 @@ void Server::setup_ws() {
                             }
                             case Command::DEVICE: {
                                 response = {{"id", id}, {"result", simulator.device(match[1].str())}};
+                                break;
+                            }
+                            case Command::BREAKPOINTS: {
+                                response = {{"id", id}, {"result", simulator.set_breakpoints(parse_breakpoints(match[1].str()))}};
+                                break;
+                            }
+                            case Command::INTERRUPT: {
+                                const std::string device = match[1].str();
+                                if (!std::regex_match(device, std::regex{"[0-9A-Fa-f]{1,2}"}))
+                                    throw std::runtime_error("interrupt takes a device number from 00 to FF");
+                                response = {{"id", id},
+                                            {"result", simulator.interrupt(static_cast<std::uint8_t>(std::stoul(device, nullptr, 16)))}};
+                                break;
+                            }
+                            case Command::TIMERBASE: {
+                                const std::string text = match[1].str();
+                                if (!std::regex_match(text, std::regex{"[0-9]{1,7}"}) || std::stoul(text) < 1 || std::stoul(text) > 1000000)
+                                    throw std::runtime_error("timerbase takes a whole number from 1 to 1000000");
+                                response = {{"id", id}, {"result", simulator.timer_base(static_cast<std::uint32_t>(std::stoul(text))).events}};
+                                break;
+                            }
+                            case Command::BACK: {
+                                const EventBatch batch = simulator.step_back();
+                                response = {{"id", id}, {"result", batch.events}};
                                 break;
                             }
                             case Command::INPUT: {

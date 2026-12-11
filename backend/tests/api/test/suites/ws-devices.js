@@ -101,4 +101,32 @@ export default function wsDevices(ctx) {
       }
     });
   });
+
+  // The Controller's path end to end: set the latch, signal its channel, and the handler reads it.
+  const PAD_PROGRAM = [
+    'PROG START 0', ' LPS ENAB', 'WAIT J WAIT', 'ENAB WORD 0x801000', ' WORD WAIT', ' RESB 24',
+    ' ORG 0x190', ' WORD 0x800000', ' WORD HAND', ' ORG 0x200',
+    'HAND RD PAD', ' STA SAVED', ' HALT', "PAD BYTE X'10'", 'SAVED RESW 1', ' END PROG', '',
+  ].join('\n');
+
+  describe('a latch and an interrupt together', () => {
+    it('takes the I/O interrupt of the latch device, and the handler reads the byte that was set', async () => {
+      const client = await openLoaded(ctx, PAD_PROGRAM);
+      try {
+        await client.command('device attach 10 latch');
+        await client.command('device set 10 05');
+        await client.command('step');                                   // LPS: class IV unmasked
+        const signal = await client.command('interrupt 10');
+        assert.equal(signal.result.pending, 0x200);
+        const run = await client.command('step 20');
+        const taken = run.result.find((event) => event.type === 'InterruptTaken');
+        assert.deepEqual({ class: taken.class, icode: taken.icode, to: taken.to }, { class: 4, icode: 1, to: 0x200 });
+        assert.equal(run.result.filter((event) => event.type === 'InputRequested').length, 0, 'RD on a latch never waits');
+        assert.equal(run.result.filter((event) => event.type === 'ProgramHalted').length, 1);
+        assert.deepEqual(lastA(run.result), [0, 0, 0x05]);
+      } finally {
+        client.close();
+      }
+    });
+  });
 }

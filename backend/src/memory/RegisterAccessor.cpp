@@ -43,3 +43,7 @@ const std::vector<byte_t>& RegisterAccessor::read(const char* name) {
 const std::vector<byte_t>& RegisterAccessor::read(uint8_t id) {
     return read(m_parent.getName(id).c_str());
 }
+
+const std::vector<byte_t>& RegisterAccessor::peek(const char* name) const {
+    return m_parent.read(name);
+}

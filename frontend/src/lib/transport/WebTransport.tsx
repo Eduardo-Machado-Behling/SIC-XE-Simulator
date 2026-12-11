@@ -1,4 +1,5 @@
 import { loadCommand } from "@/lib/transport/loadCommand";
+import type { BreakpointSpec } from "@/lib/simulator/breakpoints";
 import {
     LoadProjectResponse,
     SimulatorCommandError,
@@ -277,8 +278,29 @@ export class WebTransport implements SimulatorTransport {
         return normalizeExecutionEvents(await this.send<unknown>(`poke ${address.toString(16).toUpperCase()} ${hex}`));
     }
 
-    async interrupt(device: number): Promise<void> {
-        await this.send<unknown>(`interrupt ${device.toString(16).toUpperCase().padStart(2, "0")}`);
+    async stepBack(): Promise<ExecutionEvent[]> {
+        return normalizeExecutionEvents(await this.send<unknown>("back"));
+    }
+
+    async setBreakpoints(specs: BreakpointSpec[]): Promise<number[]> {
+        const result = await this.send<{ addresses?: unknown }>(`breakpoints ${JSON.stringify(specs)}`);
+        const addresses = result?.addresses;
+        if (!Array.isArray(addresses) || !addresses.every((address) => Number.isInteger(address))) {
+            throw new TypeError("Invalid breakpoint addresses from the simulator");
+        }
+        return addresses as number[];
+    }
+
+    async interrupt(device: number): Promise<{ pending: number; events: ExecutionEvent[] }> {
+        const result = await this.send<{ pending?: unknown; events?: unknown }>(
+            `interrupt ${device.toString(16).toUpperCase()}`,
+        );
+        if (typeof result?.pending !== "number") throw new TypeError("Invalid interrupt answer from the simulator");
+        return { pending: result.pending, events: normalizeExecutionEvents(result.events) };
+    }
+
+    async timerBase(instructions: number): Promise<ExecutionEvent[]> {
+        return normalizeExecutionEvents(await this.send<unknown>(`timerbase ${instructions}`));
     }
 
     async reset(): Promise<ExecutionEvent[]> {

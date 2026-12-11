@@ -1,9 +1,11 @@
 #pragma once
 
 #include "Devices.hpp"
+#include "Interrupts.hpp"
 #include "assembler/assembler.hpp"
 
 #include <unordered_map>
+#include <unordered_set>
 
 #include "InstructionSet.hpp"
 #include "architecture/IArchictecture.hpp"
@@ -21,6 +23,10 @@ public:
     std::size_t step(std::size_t count) override;
 
     void provide_input(const std::vector<std::uint8_t>& bytes) override;
+    void instruction_undone() override;
+    std::uint32_t raise_io(std::uint8_t device) override;
+    void set_timer_base(std::uint32_t n) override;
+    std::vector<std::uint32_t> set_breakpoints(const std::vector<BreakpointSpec>& specs) override;
 
     void attach_device(std::uint8_t device, const std::string& kind) override;
     void detach_device(std::uint8_t device) override;
@@ -49,6 +55,21 @@ private:
         std::size_t line;
     };
     std::unordered_map<std::uint32_t, SourceLocation> m_instructionSourceLines;
+
+    std::vector<BreakpointSpec> m_breakpointSpecs;
+    std::unordered_set<std::uint32_t> m_breakpoints;
+    std::vector<std::uint32_t> resolve_breakpoints();
+    void initialize_registers();
+
+    // Interrupts (Beck 6.2.1): the entry sequence and the checks at an instruction boundary.
+    bool take_pending_interrupt();
+    void enter_interrupt(interrupts::Class cls, std::uint8_t icode, std::uint32_t clearsPending);
+    std::uint32_t register_value(const char* name) const;
+    void tick_timer();
+    std::uint32_t m_timerBase = 1;
+    bool m_idleAnnounced = false;
+    // Device signals as (instructions executed when it arrived, PEND bit), for Step Back.
+    std::vector<std::pair<std::size_t, std::uint32_t>> m_signals;
 
     void load_hex_dump(const std::string& content);
 

@@ -53,6 +53,8 @@ const en = {
     "top.runHint": "Assemble and load the open file (F5)",
     "top.step": "Step",
     "top.stepHint": "Execute one instruction (F10)",
+    "top.stepBack": "Step back",
+    "top.stepBackHint": "Undo the last instruction (F7)",
     "top.continue": "Continue",
     "top.pause": "Pause",
     "top.continueHint": "Run the program until HALT, Pause, an error or an input (F8)",
@@ -72,6 +74,8 @@ const en = {
     "palette.empty": "No commands found.",
     "palette.run": "Run: assemble and load the open file",
     "palette.step": "Step: execute one instruction",
+    "palette.clearBreakpoints": "Remove all breakpoints",
+    "palette.stepBack": "Step back: undo the last instruction",
     "palette.continue": "Continue: run the program",
     "palette.pause": "Pause the running program",
     "palette.reset": "Reset registers and PC",
@@ -97,6 +101,7 @@ const en = {
     "explorer.entryHint": "Holds ENTRY: the linked program starts here",
 
     "editor.generated": "generated",
+    "editor.breakpoint": "Breakpoint",
     "editor.showOutput": "Show {file}",
     "editor.hideOutput": "Hide {file}",
     "editor.generatedPane": "Generated files",
@@ -135,6 +140,9 @@ const en = {
     "term.commands": "Available commands",
     "term.helpRun": "Assemble and load the open file",
     "term.helpStep": "Execute one instruction",
+    "term.breakpointHit": "Stopped at breakpoint at 0x{address} ({where})",
+    "term.helpBack": "Undo the last instruction",
+    "term.steppingBack": "Stepping back one instruction",
     "term.helpContinue": "Run the program until HALT, Pause, an error or an input",
     "term.helpPause": "Pause a running program",
     "term.paused": "Paused",
@@ -309,6 +317,34 @@ const en = {
     "trace.normal": "Normal",
     "trace.definition": "Definition",
     "trace.expansion": "Expansion",
+    "int.title": "Interrupts",
+    "int.sw": "Status word",
+    "int.supervisor": "Supervisor",
+    "int.user": "User",
+    "int.idleState": "Idle: {state}",
+    "int.yes": "yes",
+    "int.no": "no",
+    "int.id": "ID: {value}",
+    "int.cc": "Condition code: {value}",
+    "int.classAllowed": "Class {name}: allowed",
+    "int.classMasked": "Class {name}: masked",
+    "int.icode": "ICODE: {value}",
+    "int.timer": "Interval timer",
+    "int.pending": "Pending interrupts",
+    "int.classPending": "Class {name}: pending",
+    "int.classNotPending": "Class {name}: not pending",
+    "int.channelPending": "Channel {name}: pending",
+    "int.channelNotPending": "Channel {name}: not pending",
+    "int.timeBase": "Instructions per timer millisecond",
+    "trace.interruptSvc": "⚡ service call {code} → {to}",
+    "trace.interruptProgram": "⚡ program interrupt (code {code}) → {to}",
+    "trace.interruptTimer": "⚡ timer interrupt → {to}",
+    "trace.interruptIo": "⚡ I/O interrupt (channel {channel}) → {to}",
+    "trace.cpuIdle": "CPU idle: waiting for an I/O interrupt",
+    "term.helpInterrupt": "Raise the I/O interrupt of a device (hex): interrupt 10",
+    "term.interruptUsage": "interrupt takes a device number from 00 to FF",
+    "term.interruptRaised": "Channel {channel} signalled (pending 0x{pending})",
+    "term.idleMasked": "CPU idle with I/O interrupts masked",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -362,6 +398,8 @@ const pt: Record<MessageKey, string> = {
     "top.runHint": "Montar e carregar o arquivo aberto (F5)",
     "top.step": "Passo",
     "top.stepHint": "Executar uma instrução (F10)",
+    "top.stepBack": "Voltar",
+    "top.stepBackHint": "Desfaz a última instrução (F7)",
     "top.continue": "Continuar",
     "top.pause": "Pausar",
     "top.continueHint": "Executar o programa até HALT, uma pausa, um erro ou uma entrada (F8)",
@@ -381,6 +419,8 @@ const pt: Record<MessageKey, string> = {
     "palette.empty": "Nenhum comando encontrado.",
     "palette.run": "Executar: montar e carregar o arquivo aberto",
     "palette.step": "Passo: executar uma instrução",
+    "palette.clearBreakpoints": "Remover todos os breakpoints",
+    "palette.stepBack": "Voltar: desfazer a última instrução",
     "palette.continue": "Continuar: executar o programa",
     "palette.pause": "Pausar o programa em execução",
     "palette.reset": "Reiniciar registradores e PC",
@@ -406,6 +446,7 @@ const pt: Record<MessageKey, string> = {
     "explorer.entryHint": "Contém ENTRY: o programa ligado começa aqui",
 
     "editor.generated": "gerado",
+    "editor.breakpoint": "Breakpoint",
     "editor.showOutput": "Mostrar {file}",
     "editor.hideOutput": "Ocultar {file}",
     "editor.generatedPane": "Arquivos gerados",
@@ -444,6 +485,9 @@ const pt: Record<MessageKey, string> = {
     "term.commands": "Comandos disponíveis",
     "term.helpRun": "Montar e carregar o arquivo aberto",
     "term.helpStep": "Executar uma instrução",
+    "term.breakpointHit": "Parou no breakpoint em 0x{address} ({where})",
+    "term.helpBack": "Desfaz a última instrução",
+    "term.steppingBack": "Voltando uma instrução",
     "term.helpContinue": "Executar o programa até HALT, uma pausa, um erro ou uma entrada",
     "term.helpPause": "Pausar o programa em execução",
     "term.paused": "Pausado",
@@ -618,6 +662,34 @@ const pt: Record<MessageKey, string> = {
     "trace.normal": "Normal",
     "trace.definition": "Definição",
     "trace.expansion": "Expansão",
+    "int.title": "Interrupções",
+    "int.sw": "Palavra de status",
+    "int.supervisor": "Supervisor",
+    "int.user": "Usuário",
+    "int.idleState": "Ociosa: {state}",
+    "int.yes": "sim",
+    "int.no": "não",
+    "int.id": "ID: {value}",
+    "int.cc": "Código de condição: {value}",
+    "int.classAllowed": "Classe {name}: permitida",
+    "int.classMasked": "Classe {name}: mascarada",
+    "int.icode": "ICODE: {value}",
+    "int.timer": "Temporizador",
+    "int.pending": "Interrupções pendentes",
+    "int.classPending": "Classe {name}: pendente",
+    "int.classNotPending": "Classe {name}: não pendente",
+    "int.channelPending": "Canal {name}: pendente",
+    "int.channelNotPending": "Canal {name}: não pendente",
+    "int.timeBase": "Instruções por milissegundo do temporizador",
+    "trace.interruptSvc": "⚡ chamada de serviço {code} → {to}",
+    "trace.interruptProgram": "⚡ interrupção de programa (código {code}) → {to}",
+    "trace.interruptTimer": "⚡ interrupção do temporizador → {to}",
+    "trace.interruptIo": "⚡ interrupção de E/S (canal {channel}) → {to}",
+    "trace.cpuIdle": "CPU ociosa: aguardando uma interrupção de E/S",
+    "term.helpInterrupt": "Gera a interrupção de E/S de um dispositivo (hex): interrupt 10",
+    "term.interruptUsage": "interrupt recebe um número de dispositivo de 00 a FF",
+    "term.interruptRaised": "Canal {channel} sinalizado (pendentes 0x{pending})",
+    "term.idleMasked": "CPU ociosa com as interrupções de E/S mascaradas",
 };
 
 export type Lang = "en" | "pt";
@@ -629,6 +701,11 @@ const STORAGE_KEY = "sicxe-lang";
 
 function format(template: string, vars?: Vars): string {
     return vars ? template.replace(/\{(\w+)\}/g, (match, name: string) => String(vars[name] ?? match)) : template;
+}
+
+/** A message in a fixed language, for code that runs outside React (the terminal trace defaults to English). */
+export function translate(lang: Lang, key: MessageKey, vars?: Vars): string {
+    return format(catalogs[lang][key], vars);
 }
 
 type I18n = { lang: Lang; setLang: (lang: Lang) => void; t: Translate };

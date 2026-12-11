@@ -6,6 +6,7 @@ import type { AssemblyLiteral, AssemblySymbol, LinkerTraceStep, LinkReport, Macr
 import RegisterTable, { RegisterState } from "@/components/RegisterTable";
 import MemoryTable from "@/components/MemoryTable";
 import { SpeedPanel } from "@/components/SpeedPanel";
+import { InterruptsPanel } from "@/components/InterruptsPanel";
 import type { Speed } from "@/lib/simulator/speed";
 import SymbolTable from "@/components/SymbolTable";
 import { MacroView } from "@/components/MacroView";
@@ -47,9 +48,11 @@ export interface ArchProps {
     /** Set both to control the selected tab from the page (Ctrl+O). */
     selectedTab?: string;
     onSelectTab?: (id: string) => void;
+    timerBase: number;
+    onTimerBaseChange: (instructions: number) => void;
 }
 
-export function ExecutionView({ arch, registers, memory, memorySize, pc, changedMemory, changedRegisters, changeRevision, consumedMemory, symbols, literals = null, macros = null, onSelectExpansion, selectedExpansion = null, onSelectLine, linked = null, onSelectLinkStep, speed, onSpeedChange, tools = [], toolContext, onChangeTool, onRemoveTool, onAddToolClick, selectedTab: controlledTab, onSelectTab }: ArchProps) {
+export function ExecutionView({ arch, registers, memory, memorySize, pc, changedMemory, changedRegisters, changeRevision, consumedMemory, symbols, literals = null, macros = null, onSelectExpansion, selectedExpansion = null, onSelectLine, linked = null, onSelectLinkStep, speed, onSpeedChange, timerBase, onTimerBaseChange, tools = [], toolContext, onChangeTool, onRemoveTool, onAddToolClick, selectedTab: controlledTab, onSelectTab }: ArchProps) {
     const t = useT();
     const [ownTab, setOwnTab] = useState("cpu");
     const selectedTab = controlledTab ?? ownTab;
@@ -64,6 +67,11 @@ export function ExecutionView({ arch, registers, memory, memorySize, pc, changed
     if (selectedTab === "cpu" && (pcScroll.revision !== changeRevision || pcScroll.pc !== pc)) {
         setPcScroll({ revision: changeRevision, pc, count: pcScroll.count + 1 });
     }
+
+    // The interval timer and the pending set are machine state, not registers to read in a grid: the
+    // Interrupts section shows them.
+    const internal = new Set(arch?.registers.filter((register) => register.type === "internal").map((register) => register.name));
+    const gridRegisters = registers.filter((register) => !internal.has(register.name));
 
     if (!arch)
         return (
@@ -89,7 +97,8 @@ export function ExecutionView({ arch, registers, memory, memorySize, pc, changed
             content: (
                 <div className="flex h-full min-h-0 w-full flex-col">
                     <SpeedPanel speed={speed} onChange={onSpeedChange} />
-                    <RegisterTable label={t("cpu.registers")} registers={registers} changedRegisters={changedRegisters} changeRevision={changeRevision} />
+                    <RegisterTable label={t("cpu.registers")} registers={gridRegisters} changedRegisters={changedRegisters} changeRevision={changeRevision} />
+                    <InterruptsPanel registers={registers} timerBase={timerBase} onTimerBaseChange={onTimerBaseChange} />
                     <Separator></Separator>
 
                     <MemoryTable label={t("cpu.memory")} memory={memory} addressSpaceSize={memorySize ? memorySize : 1 << 10} pcAddress={pc} pcScrollRevision={pcScroll.count} consumedAddresses={consumedMemory} changedAddresses={changedMemory} changeRevision={changeRevision}/>

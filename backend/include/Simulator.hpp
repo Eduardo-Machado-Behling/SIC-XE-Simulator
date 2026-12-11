@@ -60,13 +60,24 @@ public:
     std::size_t event_count() const noexcept;
     EventBatch event_batch(std::size_t from) const;
 
-    // TODO:
-    //  Delta unstep();
+    // Undoes the last executed instruction (registers, memory, HALT, a byte RD took).
+    EventBatch step_back();
 
-    // void add_breakpoint(Address address);
-    // void remove_breakpoint(Address address);
+    // A device signals the CPU (the console, a tool): the I/O interrupt of its channel becomes pending.
+    // The answer holds the pending set and the events that changed it.
+    nlohmann::json interrupt(std::uint8_t device);
+
+    // The interval timer's time base: it decreases after this many executed instructions.
+    EventBatch timer_base(std::uint32_t instructions);
+
+    // Replaces the breakpoints: by file and source line, resolved to addresses the architecture
+    // keeps current across loads. Answers {"addresses": [...]}.
+    nlohmann::json set_breakpoints(const std::vector<BreakpointSpec>& specs);
 
 private:
+    // Step back never undoes events below this event-manager cursor: the load, reset or clear.
+    std::size_t m_stepBackFloor = 0;
+
     Project m_currentProject;
     bool m_hasCurrentProject = false;
 

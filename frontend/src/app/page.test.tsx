@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ProjectsPage from "@/app/page";
+import { DEFAULT_INTERRUPTS_SOURCE } from "@/lib/simulator/defaultInterruptsSource";
 import { DEFAULT_MACRO_SOURCE } from "@/lib/simulator/defaultMacroSource";
 import { DEFAULT_MAIN_SOURCE } from "@/lib/simulator/defaultMainSource";
 import { DEFAULT_LINKER_DADOS, DEFAULT_LINKER_MAXIMO, DEFAULT_LINKER_PROG } from "@/lib/simulator/defaultLinkerSources";
@@ -52,6 +53,24 @@ describe("ProjectsPage default files", () => {
         const [tour] = store.saved[0];
         expect(tour.name).toBe("SIC/XE Syntax Tour");
         expect(tour.files).toEqual(DEFAULT_FILES);
+    });
+
+    it("makes the Interrupts project next to it on the first visit", async () => {
+        render(<ProjectsPage />);
+
+        await waitFor(() => expect(store.saved).toHaveLength(1));
+        expect(store.saved[0].map((project) => project.name)).toEqual(["SIC/XE Syntax Tour", "Interrupts"]);
+        const interrupts = store.saved[0][1];
+        expect(interrupts.architecture).toBe(store.saved[0][0].architecture);
+        expect(interrupts.files).toEqual({ "interrupts.asm": DEFAULT_INTERRUPTS_SOURCE });
+        expect(interrupts.id).not.toBe(store.saved[0][0].id);
+    });
+
+    it("does not add it for a returning visitor", async () => {
+        store.stored = [{ id: "kept", name: "Kept", architecture: "SIC/XE", files: { "a.asm": "" } }];
+        render(<ProjectsPage />);
+        await screen.findByText("Kept");
+        expect(store.saved).toHaveLength(0);
     });
 
     it("gives a new project the same files", async () => {

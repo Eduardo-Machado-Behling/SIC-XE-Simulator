@@ -14,6 +14,8 @@ InstructionFetched::InstructionFetched(std::uint64_t address,
 
 bool InstructionFetched::mutates() const noexcept { return false; }
 
+bool InstructionFetched::starts_instruction() const noexcept { return !preview; }
+
 void InstructionFetched::commit(EventState&) {}
 
 void InstructionFetched::restore(EventState&) {}

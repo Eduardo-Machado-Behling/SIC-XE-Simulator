@@ -73,7 +73,7 @@ describe("EditorPage clock tool", () => {
         });
         fake.loadFile.mockResolvedValue([]);
         fake.device.mockResolvedValue({ devices: [] });
-        fake.interrupt.mockResolvedValue(undefined);
+        fake.interrupt.mockResolvedValue({ pending: 0, events: [] });
         fake.step.mockResolvedValue([instruction()]);
         vi.spyOn(console, "log").mockImplementation(() => {});
         vi.spyOn(console, "error").mockImplementation(() => {});
