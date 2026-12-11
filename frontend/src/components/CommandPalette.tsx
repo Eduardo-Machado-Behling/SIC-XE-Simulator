@@ -14,6 +14,9 @@ export type CommandPaletteAction = {
     onSelect: () => void;
     /** Keyboard shortcut shown next to the label, e.g. "F5". */
     shortcut?: string;
+    /** Greyed out and not selectable; `hint` says why. */
+    disabled?: boolean;
+    hint?: string;
 };
 
 export type CommandPaletteProps = {
@@ -62,17 +65,19 @@ export function CommandPalette({
 
                     {(groups ?? [{ heading, actions }]).map((group) => (
                     <Command.Group key={group.heading} heading={group.heading} className="px-1 py-2 text-xs text-zinc-400">
-                        {group.actions.map(({ id, label, icon: Icon, onSelect, shortcut }) => (
+                        {group.actions.map(({ id, label, icon: Icon, onSelect, shortcut, disabled, hint }) => (
                             <Command.Item
                                 key={id}
+                                disabled={disabled}
                                 onSelect={() => {
                                     onSelect();
                                     onOpenChange(false);
                                 }}
-                                className="flex cursor-pointer items-center gap-3 rounded px-3 py-2 text-sm text-zinc-100 aria-selected:bg-zinc-800"
+                                className="flex cursor-pointer items-center gap-3 rounded px-3 py-2 text-sm text-zinc-100 aria-selected:bg-zinc-800 aria-disabled:cursor-not-allowed aria-disabled:text-zinc-500"
                             >
                                 <Icon size={15} aria-hidden="true" />
                                 <span className="flex-1">{label}</span>
+                                {hint && <span className="text-xs text-zinc-500">{hint}</span>}
                                 {shortcut && <kbd className="rounded bg-zinc-800 px-1.5 py-0.5 font-sans text-xs text-zinc-300">{shortcut}</kbd>}
                             </Command.Item>
                         ))}

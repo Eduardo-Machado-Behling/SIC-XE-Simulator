@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Group, Panel, Separator } from "react-resizable-panels";
-import { Eraser, FastForward, PanelRightClose, PanelRightOpen, Pause, Play, RotateCcw, StepForward } from "lucide-react";
+import { Eraser, FastForward, LayoutList, PanelRightClose, PanelRightOpen, Pause, Play, Plus, RotateCcw, StepForward } from "lucide-react";
 
 import { FileExplorer, type FileNode } from "@/components/FileExplorer";
 import { CodeEditor } from "@/components/CodeEditor";
 import { BottomPanel } from "@/components/BottomPanel";
 import { Console, type ConsoleHandle } from "@/components/Console";
 import { Toast } from "@/components/Toast";
+import { newToolId, readTools, writeTools } from "@/lib/tools/storage";
+import { toolDefinition, toolDefinitions, toolTabLabel, type ToolInstance } from "@/lib/tools/registry";
 import { CommandPalette } from "@/components/CommandPalette";
 import { TopBar } from "@/components/TopBar";
 import { Tabs } from "@/components/Tabs";
@@ -221,6 +223,10 @@ export default function EditorPage({ projectId }: PageProps) {
     const [loadAddressText, setLoadAddressText] = useState("0");
     // "ligador-relocador": the linker adds the load address instead of the loader.
     const [relocateInLinker, setRelocateInLinker] = useState(false);
+    // The tools of the right panel, its selected tab, and the open finder (Add Tool or Go to tab).
+    const [tools, setTools] = useState<ToolInstance[]>([]);
+    const [rightTab, setRightTab] = useState("cpu");
+    const [finder, setFinder] = useState<"add" | "tab" | null>(null);
     const [macroReport, setMacroReport] = useState<MacroReport | null>(null);
     const [macroView, setMacroView] = useState<MacroViewState>(NO_MACRO_VIEW);
     // The expansion last clicked in the Expansions table, with the report it
@@ -459,6 +465,7 @@ export default function EditorPage({ projectId }: PageProps) {
                 setLinkSet(link.linkSet);
                 setLoadAddressText(link.loadAddress.toString(16).toUpperCase());
                 setRelocateInLinker(link.relocateInLinker);
+                setTools(readTools(projectToLoad.id));
                 setFiles(projectFiles);
                 setFolders(projectFolders);
                 setMemory(new Map());
@@ -527,6 +534,54 @@ export default function EditorPage({ projectId }: PageProps) {
             relocateInLinker,
         });
     }, [linkSet, loadAddress, project, relocateInLinker]);
+
+    useEffect(() => {
+        if (project) writeTools(project.id, tools);
+    }, [project, tools]);
+
+    const essentialTabs = useMemo(() => [
+        { id: "cpu", label: "CPU" },
+        { id: "assembler", label: t("asm.tab") },
+        { id: "macros", label: t("macro.tab") },
+        { id: "linker", label: t("link.tab") },
+    ], [t]);
+    // The tabs in the order the panel shows them: unknown tool kinds have none.
+    const rightTabs = useMemo(() => [
+        ...essentialTabs,
+        ...tools.flatMap((tool) => {
+            const definition = toolDefinition(tool.kind);
+            return definition ? [{ id: tool.id, label: toolTabLabel(definition, tool, t) }] : [];
+        }),
+    ], [essentialTabs, tools, t]);
+
+    const addTool = useCallback((kind: string) => {
+        const definition = toolDefinition(kind);
+        if (!definition || (definition.single && tools.some((tool) => tool.kind === kind))) return;
+        const tool = { id: newToolId(kind, tools), kind, config: definition.defaultConfig() };
+        setTools([...tools, tool]);
+        setRightTab(tool.id);
+    }, [tools]);
+    const removeTool = useCallback((id: string) => {
+        const index = rightTabs.findIndex((tab) => tab.id === id);
+        if (rightTab === id) setRightTab(rightTabs[Math.max(index - 1, 0)].id);
+        setTools((current) => current.filter((tool) => tool.id !== id));
+    }, [rightTab, rightTabs]);
+    const changeTool = useCallback((id: string, config: ToolInstance["config"]) => {
+        setTools((current) => current.map((tool) => tool.id === id ? { ...tool, config } : tool));
+    }, []);
+
+    // Ctrl+O: the tab finder. Capture phase, so it also works inside the editor and the terminal.
+    useEffect(() => {
+        const onKey = (event: KeyboardEvent) => {
+            if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "o") {
+                event.preventDefault();
+                event.stopPropagation();
+                setFinder("tab");
+            }
+        };
+        window.addEventListener("keydown", onKey, { capture: true });
+        return () => window.removeEventListener("keydown", onKey, { capture: true });
+    }, []);
 
     const toggleLink = useCallback((path: string) => {
         setLinkSet((current) => current.includes(path) ? current.filter((item) => item !== path) : [...current, path]);
@@ -1400,7 +1455,7 @@ export default function EditorPage({ projectId }: PageProps) {
                     />
 
                     <Panel defaultSize="30%" minSize="20%" maxSize="70%" inert={maximized}>
-                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} literals={literals} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} speed={speed} onSpeedChange={setSpeed} />
+                        <ExecutionView arch={arch} memory={memory} registers={registers} memorySize={arch?.memory.address_space_size} pc={pc} changedMemory={changedMemory} changedRegisters={changedRegisters} changeRevision={changeRevision} consumedMemory={consumedMemory} symbols={symbols} literals={literals} macros={macroReport} onSelectExpansion={selectExpansion} selectedExpansion={selectedExpansion} onSelectLine={selectTraceLine} linked={linkReport} onSelectLinkStep={selectLinkStep} speed={speed} onSpeedChange={setSpeed} tools={tools} toolContext={{ simulator, projectId: project.id }} onChangeTool={changeTool} onRemoveTool={removeTool} onAddToolClick={() => setFinder("add")} selectedTab={rightTab} onSelectTab={setRightTab} />
                     </Panel>
                 </Group>
             </main>
@@ -1429,7 +1484,42 @@ export default function EditorPage({ projectId }: PageProps) {
                         : { id: "continue", label: t("palette.continue"), shortcut: "F8", icon: FastForward, onSelect: continueRun },
                     { id: "reset", label: t("palette.reset"), icon: RotateCcw, onSelect: reset },
                     { id: "clear", label: t("palette.clear"), icon: Eraser, onSelect: clearMachine },
+                    { id: "add-tool", label: t("palette.addTool"), icon: Plus, onSelect: () => setFinder("add") },
+                    { id: "go-to-tab", label: t("palette.goToTab"), shortcut: "Ctrl+O", icon: LayoutList, onSelect: () => setFinder("tab") },
                 ]}
+            />
+            <CommandPalette
+                open={finder === "add"}
+                onOpenChange={(open) => { if (!open) setFinder(null); }}
+                heading=""
+                actions={[]}
+                placeholder={t("tools.addPlaceholder")}
+                emptyText={t("tools.none")}
+                groups={[{
+                    heading: t("tools.addHeading"),
+                    actions: toolDefinitions().map((definition) => {
+                        const taken = definition.single === true && tools.some((tool) => tool.kind === definition.kind);
+                        return {
+                            id: definition.kind,
+                            label: definition.label(t),
+                            icon: definition.icon,
+                            disabled: taken,
+                            hint: taken ? t("tools.single") : undefined,
+                            onSelect: () => addTool(definition.kind),
+                        };
+                    }),
+                }]}
+            />
+            <CommandPalette
+                open={finder === "tab"}
+                onOpenChange={(open) => { if (!open) setFinder(null); }}
+                heading=""
+                actions={[]}
+                placeholder={t("tools.goPlaceholder")}
+                groups={[{
+                    heading: t("tools.goHeading"),
+                    actions: rightTabs.map((tab) => ({ id: tab.id, label: tab.label, icon: LayoutList, onSelect: () => setRightTab(tab.id) })),
+                }]}
             />
             {actionError && <ErrorModal title={actionError.title} detail={actionError.detail} onClose={() => setActionError(null)} />}
         </div>
