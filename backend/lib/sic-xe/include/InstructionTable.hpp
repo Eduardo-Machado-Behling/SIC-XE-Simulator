@@ -56,7 +56,7 @@ inline constexpr InstructionSpec kInstructionTable[] = {
     {"MULR", 0x98, InstructionFormat::Format2, OperandType::RegisterRegister, InstructionFlags::None, false, true},
     {"NORM", 0xC8, InstructionFormat::Format1, OperandType::None, InstructionFlags::Floating, false, false},
     {"OR", 0x44, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::Value, InstructionFlags::None, true, true},
-    {"RD", 0xD8, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::Value, InstructionFlags::None, true, false},
+    {"RD", 0xD8, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::Value, InstructionFlags::None, true, true},
     {"RMO", 0xAC, InstructionFormat::Format2, OperandType::RegisterRegister, InstructionFlags::None, false, true},
     {"RSUB", 0x4C, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::None, InstructionFlags::None, true, true},
     {"SHIFTL", 0xA4, InstructionFormat::Format2, OperandType::RegisterImmediate, InstructionFlags::None, false, true},
@@ -78,11 +78,11 @@ inline constexpr InstructionSpec kInstructionTable[] = {
     {"SUBR", 0x94, InstructionFormat::Format2, OperandType::RegisterRegister, InstructionFlags::None, false, true},
     // No CPU implementation: it assembles, and running it stops with "Unknown opcode".
     {"SVC", 0xB0, InstructionFormat::Format2, OperandType::Value, InstructionFlags::None, false, false},
-    {"TD", 0xE0, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::Value, InstructionFlags::SetsCC, true, false},
+    {"TD", 0xE0, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::Value, InstructionFlags::SetsCC, true, true},
     {"TIO", 0xF8, InstructionFormat::Format1, OperandType::None, InstructionFlags::Privileged, false, false},
     {"TIX", 0x2C, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::Value, InstructionFlags::SetsCC, true, true},
     {"TIXR", 0xB8, InstructionFormat::Format2, OperandType::Register, InstructionFlags::SetsCC, false, true},
-    {"WD", 0xDC, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::Value, InstructionFlags::None, true, false},
+    {"WD", 0xDC, InstructionFormat::Format3 | InstructionFormat::Format4, OperandType::Value, InstructionFlags::None, true, true},
     // Simulator extension; 0xFC is not assigned in the SIC/XE instruction table.
     {"HALT", 0xFC, InstructionFormat::Format1, OperandType::None, InstructionFlags::None, false, true},
 };

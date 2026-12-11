@@ -42,7 +42,10 @@ public:
     EventBatch reset();
     EventBatch clear();
 
-    EventBatch step();
+    EventBatch step(std::size_t count = 1);
+
+    // Gives the program a line for device F1: the characters as Latin-1 bytes, then X'00'.
+    EventBatch input(const std::string& text);
 
     std::size_t event_count() const noexcept;
     EventBatch event_batch(std::size_t from) const;

@@ -5,6 +5,7 @@
 #include <csignal>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <regex>
 #include <string>
 #include <stdexcept>
@@ -28,6 +29,11 @@
 std::int32_t sign_extend_12(std::uint32_t value);
 
 namespace {
+
+// LDCH reads a byte of memory, and so do the device instructions (the device number).
+bool isByteOperand(const std::string& mnemonic) {
+    return mnemonic == "LDCH" || mnemonic == "RD" || mnemonic == "WD" || mnemonic == "TD";
+}
 
 nlohmann::json serialize_operand(const Operands& operand) {
     return std::visit([](const auto& value) -> nlohmann::json {
@@ -138,7 +144,7 @@ DecodedInstruction::DecodedInstruction(RegisterAccessor& regs,
                                     target_address,
                                     m_flags.n,
                                     m_flags.i,
-                                    description->description.mnemonic == "LDCH");
+                                    isByteOperand(description->description.mnemonic));
     }
 
     m_format_advance = format_length(m_format);
@@ -323,7 +329,15 @@ Operands DecodedInstruction::resolve_operand(MemoryAccessor& memory,
     return ValueOperand{.value = readWord(memory, location)};
 }
 
-std::uint8_t DecodedInstruction::execute() const {
+std::optional<std::uint32_t> DecodedInstruction::value_operand() const {
+    if (!m_operand)
+        return std::nullopt;
+    if (const auto* value = std::get_if<ValueOperand>(&*m_operand))
+        return value->value.as_unsigned();
+    return std::nullopt;
+}
+
+std::uint8_t DecodedInstruction::execute(Devices* devices) const {
     if (description == nullptr || m_implementation == nullptr) {
         return 0;
     }
@@ -331,6 +345,7 @@ std::uint8_t DecodedInstruction::execute() const {
     ExecutionContext context{
         .registers = m_regs,
         .memory = m_memory,
+        .devices = devices,
     };
 
 

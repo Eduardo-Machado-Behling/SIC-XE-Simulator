@@ -101,7 +101,7 @@ EventBatch Simulator::clear() {
     return {from, to, m_eventManager.events_since(from)};
 }
 
-EventBatch Simulator::step() {
+EventBatch Simulator::step(std::size_t count) {
     IArchitecture* arch = m_architectureManager.get();
 
     if (!arch) {
@@ -109,7 +109,7 @@ EventBatch Simulator::step() {
     }
 
     const std::size_t from = m_eventManager.size();
-    arch->step();
+    arch->step(count);
     arch->consume_events(); // Drain legacy notifications during migration.
 
     const std::size_t to = m_eventManager.size();
@@ -124,5 +124,64 @@ EventBatch Simulator::event_batch(std::size_t from) const {
     const std::size_t to = m_eventManager.size();
     if (from > to)
         from = 0; // A project load establishes a new event-history baseline.
+    return {from, to, m_eventManager.events_since(from)};
+}
+
+namespace {
+
+// The code points of UTF-8 text. The WebSocket already checked it is valid JSON text.
+std::vector<std::uint32_t> codePoints(const std::string& text) {
+    std::vector<std::uint32_t> points;
+    for (std::size_t i = 0; i < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        std::size_t length = 1;
+        std::uint32_t point = lead;
+        if (lead >= 0xF0) {
+            length = 4;
+            point = lead & 0x07;
+        } else if (lead >= 0xE0) {
+            length = 3;
+            point = lead & 0x0F;
+        } else if (lead >= 0xC0) {
+            length = 2;
+            point = lead & 0x1F;
+        } else if (lead >= 0x80) {
+            throw std::runtime_error("input must be valid UTF-8");
+        }
+        if (i + length > text.size())
+            throw std::runtime_error("input must be valid UTF-8");
+        for (std::size_t k = 1; k < length; ++k) {
+            const auto next = static_cast<unsigned char>(text[i + k]);
+            if ((next & 0xC0) != 0x80)
+                throw std::runtime_error("input must be valid UTF-8");
+            point = (point << 6) | (next & 0x3F);
+        }
+        points.push_back(point);
+        i += length;
+    }
+    return points;
+}
+
+} // namespace
+
+EventBatch Simulator::input(const std::string& text) {
+    IArchitecture* arch = m_architectureManager.get();
+
+    if (!arch) {
+        throw std::runtime_error("No architecture is loaded");
+    }
+
+    std::vector<std::uint8_t> bytes;
+    for (const std::uint32_t point : codePoints(text)) {
+        if (point > 0xFF)
+            throw std::runtime_error("input must be Latin-1");
+        bytes.push_back(static_cast<std::uint8_t>(point));
+    }
+    bytes.push_back(0x00);  // Beck's end of record
+
+    const std::size_t from = m_eventManager.size();
+    arch->provide_input(bytes);
+
+    const std::size_t to = m_eventManager.size();
     return {from, to, m_eventManager.events_since(from)};
 }

@@ -20,6 +20,8 @@
 #include "architecture/events/ProgramAssembled.hpp"
 #include "architecture/events/ProgramLinked.hpp"
 #include "architecture/events/ProgramCleared.hpp"
+#include "architecture/events/InputRequested.hpp"
+#include "architecture/events/ProgramHalted.hpp"
 #include "assembler/linker.hpp"
 #include "assembler/loader.hpp"
 #include "assembler/object_text.hpp"
@@ -73,6 +75,7 @@ const ArchitectureInfo& SICXE::info() const noexcept {
 
 void SICXE::reset() {
     m_halted = false;
+    m_devices.input.clear();
 
     for (auto& r : m_info.registers) {
         if (r.name == "PC")
@@ -90,6 +93,7 @@ void SICXE::clear() {
     m_assembler.clear();
     m_instructionSourceLines.clear();
     m_halted = false;
+    m_devices.input.clear();
 
     for (auto& r : m_info.registers) {
         if (r.name == "PC")
@@ -119,26 +123,54 @@ void SICXE::fetch_for_debugger(std::uint64_t address, bool preview) {
     m_memoryAccessor.fetch(address, fetchSize, m_buffer, sourceLine, preview, sourceFile);
 }
 
-void SICXE::step() {
-    if (m_halted)
-        return;
+std::size_t SICXE::step(std::size_t count) {
+    std::size_t executed = 0;
+    std::uint32_t lastPc = 0;
 
-    const auto pc = Word::from_bytes(m_registerAccessor.read("PC")).as_unsigned();
+    // The editor needs the preview of the next instruction only once, after the batch.
+    const auto preview = [&] {
+        if (executed > 0 && !m_halted)
+            fetch_for_debugger(Word::from_bytes(m_registerAccessor.read("PC")).as_unsigned(),
+                               /*preview=*/true);
+    };
 
-    fetch_for_debugger(pc, /*preview=*/false);
-    const DecodedInstruction instruction(m_registerAccessor,
-                                         m_memoryAccessor,
-                                         m_set,
-                                         m_buffer,
-                                         m_instructionExecutor,
-                                         pc);
+    try {
+        while (executed < count && !m_halted) {
+            const auto pc = Word::from_bytes(m_registerAccessor.read("PC")).as_unsigned();
+            lastPc = pc;
 
-    instruction.execute();
-    m_halted = instruction.description != nullptr && instruction.description->mnemonic == "HALT";
-    if (!m_halted) {
-        const auto nextPc = Word::from_bytes(m_registerAccessor.read("PC")).as_unsigned();
-        fetch_for_debugger(nextPc, /*preview=*/true);
+            fetch_for_debugger(pc, /*preview=*/false);
+            const DecodedInstruction instruction(m_registerAccessor,
+                                                 m_memoryAccessor,
+                                                 m_set,
+                                                 m_buffer,
+                                                 m_instructionExecutor,
+                                                 pc);
+
+            // An RD with nothing to read waits, and nothing of it has run.
+            if (instruction.description != nullptr && instruction.description->mnemonic == "RD" &&
+                instruction.value_operand() == INPUT_DEVICE && m_devices.input.empty()) {
+                m_instructionExecutor.execute(
+                    std::make_unique<architecture::events::InputRequested>(INPUT_DEVICE));
+                break;
+            }
+
+            instruction.execute(&m_devices);
+            ++executed;
+            m_halted = instruction.description != nullptr &&
+                       instruction.description->mnemonic == "HALT";
+            if (m_halted)
+                m_instructionExecutor.execute(
+                    std::make_unique<architecture::events::ProgramHalted>());
+        }
+    } catch (...) {
+        // Keep the editor on the instruction that failed, as a single step always did.
+        if (executed > 0 && !m_halted)
+            fetch_for_debugger(lastPc, /*preview=*/true);
+        throw;
     }
+    preview();
+    return executed;
 }
 
 std::vector<ExecutionEvent> SICXE::load_file(std::string& content) {
@@ -284,4 +316,8 @@ std::vector<ExecutionEvent> SICXE::consume_events() {
     }
 
     return events;
+}
+
+void SICXE::provide_input(const std::vector<std::uint8_t>& bytes) {
+    m_devices.input.insert(m_devices.input.end(), bytes.begin(), bytes.end());
 }

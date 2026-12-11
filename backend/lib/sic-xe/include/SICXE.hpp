@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Devices.hpp"
 #include "assembler/assembler.hpp"
 
 #include <unordered_map>
@@ -17,7 +18,9 @@ public:
 
     void reset() override;
     void clear() override;
-    void step() override;
+    std::size_t step(std::size_t count) override;
+
+    void provide_input(const std::vector<std::uint8_t>& bytes) override;
 
     std::vector<ExecutionEvent> consume_events() override;
     std::vector<ExecutionEvent> load_file(std::string& content) override;
@@ -33,6 +36,7 @@ private:
     EventQueue m_events;
     std::vector<byte_t> m_buffer;
     bool m_halted = false;
+    Devices m_devices{{}, m_instructionExecutor};
     std::uint32_t m_programStart = 0;
     struct SourceLocation {
         std::string file;  // empty when the load came from a bare string

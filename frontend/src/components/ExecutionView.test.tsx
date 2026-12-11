@@ -28,6 +28,8 @@ function props(overrides: Partial<ArchProps> = {}): ArchProps {
         changeRevision: 0,
         consumedMemory: [],
         symbols: null,
+        speed: 100,
+        onSpeedChange: () => {},
         ...overrides,
     };
 }

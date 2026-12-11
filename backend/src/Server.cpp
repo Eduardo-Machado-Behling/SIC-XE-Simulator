@@ -118,7 +118,9 @@ void Server::setup_http() {
 }
 
 // TODO: this a Jerry-rig, a Jury-rig, a Makeshift solution, a MacGyver, a Quick fix, a Kludge, ...
-enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP };
+enum class Command { LOAD_PROJECT, LOAD_FILE, RESET, CLEAR, STEP, INPUT };
+
+constexpr std::size_t MAX_STEP_COUNT = 10000;
 
 const std::vector<std::pair<std::regex, Command>> patterns = {
     {std::regex{R"(^load \$([0-9a-fA-F-]{36})/([0-9a-fA-F-]{36})$)"}, Command::LOAD_PROJECT},
@@ -126,7 +128,10 @@ const std::vector<std::pair<std::regex, Command>> patterns = {
     {std::regex{R"(^load (?:@([0-9a-fA-F]+) )?%(.+)$)"}, Command::LOAD_FILE},
     {std::regex{R"(^reset$)"}, Command::RESET},
     {std::regex{R"(^clear$)"}, Command::CLEAR},
-    {std::regex{R"(^step$)"}, Command::STEP},
+    // step [<count>]; a count is 1..10000 (checked below).
+    {std::regex{R"(^step(?: ([0-9]{1,6}))?$)"}, Command::STEP},
+    // input [<text>]; the text is the rest of the line, as typed (no text is an empty line).
+    {std::regex{R"(^input(?: (.*))?$)"}, Command::INPUT},
 };
 
 void Server::setup_ws() {
@@ -226,7 +231,18 @@ void Server::setup_ws() {
                                 break;
                             }
                             case Command::STEP: {
-                                const EventBatch batch = simulator.step();
+                                std::size_t count = 1;
+                                if (match[1].matched) {
+                                    count = std::stoul(match[1].str());
+                                    if (count < 1 || count > MAX_STEP_COUNT)
+                                        throw std::runtime_error("step count must be between 1 and 10000");
+                                }
+                                const EventBatch batch = simulator.step(count);
+                                response = {{"id", id}, {"result", batch.events}};
+                                break;
+                            }
+                            case Command::INPUT: {
+                                const EventBatch batch = simulator.input(match[1].str());
                                 response = {{"id", id}, {"result", batch.events}};
                                 break;
                             }
@@ -259,7 +275,10 @@ void Server::setup_ws() {
 
             const std::string serialized = response.dump();
             ws.send(serialized);
-            std::cout << "[SENT]: " << serialized << "\n\n\n";
+            // A batch of instructions is hundreds of kilobytes: log its start only.
+            std::cout << "[SENT]: " << serialized.substr(0, 300)
+                      << (serialized.size() > 300 ? "... (" + std::to_string(serialized.size()) + " bytes)" : "")
+                      << "\n\n\n";
         }
         std::cout << "WebSocket client disconnected :)" << std::endl;
     });

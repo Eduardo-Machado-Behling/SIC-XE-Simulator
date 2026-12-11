@@ -20,6 +20,7 @@
 
 class RegisterAccessor;
 class MemoryAccessor;
+struct Devices;
 
 using Operands = std::variant<ValueOperand,
                               FloatOperand,
@@ -38,7 +39,11 @@ public:
                                 architecture::events::InstructionExecutor& eventExecutor,
                                 std::uint64_t instruction_address);
 
-    std::uint8_t execute() const;
+    // `devices` is what RD, WD and TD talk to.
+    std::uint8_t execute(Devices* devices = nullptr) const;
+
+    // The operand when it is a plain value (the device number of RD, WD and TD).
+    std::optional<std::uint32_t> value_operand() const;
 
     const InstructionDescription* description = nullptr;
 

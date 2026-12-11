@@ -3,11 +3,14 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "DecodedInstruction.hpp"
+#include "Devices.hpp"
+#include "architecture/events/DeviceWrite.hpp"
 #include "memory/MemoryAccessor.hpp"
 #include "memory/RegisterAccessor.hpp"
 #include "operands/AddressOperand.hpp"
@@ -336,6 +339,57 @@ bool TixRInstruction::execute(ExecutionContext& context, RegisterOperand operand
     return true;
 }
 
+
+namespace {
+
+std::uint8_t device_number(ValueOperand operand) {
+    return static_cast<std::uint8_t>(operand.value.as_unsigned() & 0xFF);
+}
+
+[[noreturn]] void not_connected(std::uint8_t device) {
+    static const char* HEX = "0123456789ABCDEF";
+    throw std::runtime_error(std::string("device ") + HEX[device >> 4] + HEX[device & 0xF] +
+                             " is not connected");
+}
+
+} // namespace
+
+bool RdInstruction::execute(ExecutionContext& context, ValueOperand operand) const {
+    const auto device = device_number(operand);
+    if (device != INPUT_DEVICE)
+        not_connected(device);
+    if (context.devices == nullptr || context.devices->input.empty())
+        throw std::runtime_error("RD: no input available on device F1");
+
+    // RD loads the rightmost byte of A and leaves the other two alone.
+    auto bytes = context.registers.read("A");
+    bytes.back() = context.devices->input.front();
+    context.devices->input.pop_front();
+    context.registers.write("A", bytes);
+    return true;
+}
+
+bool WdInstruction::execute(ExecutionContext& context, ValueOperand operand) const {
+    const auto device = device_number(operand);
+    if (device != OUTPUT_DEVICE)
+        not_connected(device);
+    if (context.devices == nullptr)
+        throw std::runtime_error("WD: no devices are connected");
+
+    const auto a = context.registers.read("A");
+    context.devices->events.execute(
+        std::make_unique<architecture::events::DeviceWrite>(device, a.back()));
+    return true;
+}
+
+bool TdInstruction::execute(ExecutionContext& context, ValueOperand operand) const {
+    const auto device = device_number(operand);
+    if (device != INPUT_DEVICE && device != OUTPUT_DEVICE)
+        not_connected(device);
+    set_condition_code(context.registers, CC_LESS);  // both devices are always ready
+    return true;
+}
+
 DEFINE_UNIMPLEMENTED_INSTRUCTION(AddFInstruction, FloatOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(CompFInstruction, FloatOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(DivFInstruction, FloatOperand)
@@ -346,15 +400,12 @@ DEFINE_UNIMPLEMENTED_INSTRUCTION(LdfInstruction, FloatOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(LpsInstruction, AddressOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(MulFInstruction, FloatOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(NormInstruction, NoneOperand)
-DEFINE_UNIMPLEMENTED_INSTRUCTION(RdInstruction, ValueOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(SioInstruction, NoneOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(SskInstruction, AddressOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(StfInstruction, AddressOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(StiInstruction, AddressOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(StswInstruction, AddressOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(SubFInstruction, FloatOperand)
-DEFINE_UNIMPLEMENTED_INSTRUCTION(TdInstruction, ValueOperand)
 DEFINE_UNIMPLEMENTED_INSTRUCTION(TioInstruction, NoneOperand)
-DEFINE_UNIMPLEMENTED_INSTRUCTION(WdInstruction, ValueOperand)
 
 #undef DEFINE_UNIMPLEMENTED_INSTRUCTION
