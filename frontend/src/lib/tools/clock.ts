@@ -23,22 +23,32 @@ export function readClockConfig(config: ToolConfig): ClockConfig {
     };
 }
 
+/** A gap longer than this is a pause (the run stopped, the tab slept): it counts as one tick. */
+const PAUSE_MS = 250;
+
 /**
- * Says when a tick is due, by wall-clock time. Several ticks that came due while nobody looked
- * (a pause, a slow frame) are one: pending interrupt flags coalesce the same way.
+ * Counts the ticks due by wall-clock time. The part of a period left over stays for the next look,
+ * so frames of 16.6 ms still make 60 ticks a second at 60 Hz. After a pause it starts again from now.
  */
 export function createTicker() {
     let last: number | null = null;
     return {
-        /** True (and the clock restarts from `now`) once a period of 1000/hz ms has passed since the last tick. */
-        due(now: number, hz: number): boolean {
+        /** How many periods of 1000/hz ms ended since the last tick (0 if none; at most 255). */
+        due(now: number, hz: number): number {
             if (last === null) {
                 last = now;  // the first look only starts the clock
-                return false;
+                return 0;
             }
-            if (now - last < 1000 / hz) return false;
-            last = now;
-            return true;
+            const period = 1000 / hz;
+            const elapsed = now - last;
+            if (elapsed < period) return 0;
+            if (elapsed > Math.max(PAUSE_MS, 2 * period)) {
+                last = now;
+                return 1;
+            }
+            const ticks = Math.min(Math.floor(elapsed / period), 255);
+            last += ticks * period;
+            return ticks;
         },
     };
 }

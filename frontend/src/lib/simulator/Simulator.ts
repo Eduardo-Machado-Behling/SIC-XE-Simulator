@@ -42,8 +42,8 @@ export class Simulator {
     public async setBreakpoints(specs: BreakpointSpec[]): Promise<number[]> {
         return this.transport!.setBreakpoints(specs);
     }
-    public async interrupt(device: number): Promise<{ pending: number; events: ExecutionEvent[] }> {
-        return this.transport!.interrupt(device);
+    public async interrupt(device: number, count = 1): Promise<{ pending: number; events: ExecutionEvent[] }> {
+        return this.transport!.interrupt(device, count);
     }
     public async timerBase(instructions: number): Promise<ExecutionEvent[]> {
         return this.transport!.timerBase(instructions);

@@ -39,6 +39,9 @@ LOOP    LPS     WAIT
 FRAME  +LDA     FRAMES            ; a Controller signal wakes the CPU too, but only the Clock makes a frame
         COMP    LASTF
         JEQ     LOOP
+        SUB     LASTF
+        STA     ELAPSED           ; frames since the last one run: gravity keeps time when frames are lost
+       +LDA     FRAMES
         STA     LASTF
        +JSUB    RNGSTEP
        +JSUB    INPUTFR
@@ -143,11 +146,11 @@ NOHARD +LDA     BTNS
        +JSUB    DRAWSTATS
         J       SPLAYEND
 GRAVITY LDA     GRAVC
-        ADD     #1
+        ADD     ELAPSED
         STA     GRAVC
         COMP    GLIM
         JLT     SPLAYEND
-        LDA     #0
+        SUB     GLIM              ; keep the rest: a late frame still counts its time
         STA     GRAVC
         JSUB    STEPDOWN
 SPLAYEND +JSUB  DRAWPIECE
@@ -341,6 +344,7 @@ WAIT    WORD    0xC0F000          ; the same, and IDLE
         WORD    FRAME
         RESB    24
 LASTF   WORD    0                 ; the frame counter at the last frame run
+ELAPSED WORD    1                 ; frames counted since the frame before
 STATE   WORD    0
 SCORE   WORD    0
 LINES   WORD    0

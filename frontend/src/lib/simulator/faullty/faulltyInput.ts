@@ -14,6 +14,7 @@ CUR     WORD    0
 HOLDL   WORD    0
 HOLDR   WORD    0
 PADDEV  BYTE    X'10'
+CLKDEV  BYTE    X'20'
 IOH     CLEAR   $A
        +LDCH    OLDSW
         AND     #191              ; 0xBF: wake up for good, whatever the CPU was doing
@@ -25,8 +26,11 @@ IOH     CLEAR   $A
         COMP    #1
         JEQ     PAD
         J       BACK
-TICK    LDA     FRAMES
-        ADD     #1
+. RD of the Clock gives its ticks since the last RD: more than 1 when the page fell behind, so
+. FRAMES follows the time that passed, not the signals that got through.
+TICK    CLEAR   $A
+        RD      CLKDEV
+        ADD     FRAMES
         STA     FRAMES
         J       BACK
 PAD     CLEAR   $A

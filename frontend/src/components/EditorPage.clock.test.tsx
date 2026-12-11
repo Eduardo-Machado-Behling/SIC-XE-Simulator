@@ -102,7 +102,7 @@ describe("EditorPage clock tool", () => {
         expect(fake.interrupt).not.toHaveBeenCalled();  // nothing runs yet
 
         await user.click(button("Continue"));
-        await waitFor(() => expect(fake.interrupt).toHaveBeenCalledWith(0x20));
+        await waitFor(() => expect(fake.interrupt.mock.calls.some(([device]) => device === 0x20)).toBe(true));
 
         await user.click(button("Pause"));
         await waitFor(() => expect(button("Continue")).toBeTruthy());
@@ -139,7 +139,7 @@ describe("EditorPage clock tool", () => {
         await runWithClock(user, "1000");
         await user.click(button("Continue"));
 
-        await waitFor(() => expect(fake.interrupt).toHaveBeenCalledWith(0x20));
+        await waitFor(() => expect(fake.interrupt.mock.calls.some(([device]) => device === 0x20)).toBe(true));
         await waitFor(() => expect(button("Continue")).toBeTruthy());       // the handler ran and the program halted
         expect(fake.step.mock.calls.length).toBeGreaterThanOrEqual(2);
     });

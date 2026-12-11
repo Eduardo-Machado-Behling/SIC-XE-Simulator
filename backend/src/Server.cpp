@@ -309,11 +309,15 @@ void Server::setup_ws() {
                                 break;
                             }
                             case Command::INTERRUPT: {
-                                const std::string device = match[1].str();
-                                if (!std::regex_match(device, std::regex{"[0-9A-Fa-f]{1,2}"}))
-                                    throw std::runtime_error("interrupt takes a device number from 00 to FF");
+                                // interrupt <dd> [n]: n signals at once (a clock's ticks that came due together), 1 to 255.
+                                std::smatch args;
+                                const std::string text = match[1].str();
+                                if (!std::regex_match(text, args, std::regex{"([0-9A-Fa-f]{1,2})(?: ([0-9]{1,3}))?"}) ||
+                                    (args[2].matched && (std::stoul(args[2].str()) < 1 || std::stoul(args[2].str()) > 255)))
+                                    throw std::runtime_error("interrupt takes a device number from 00 to FF, and optionally a count from 1 to 255");
+                                const auto count = args[2].matched ? static_cast<unsigned>(std::stoul(args[2].str())) : 1u;
                                 response = {{"id", id},
-                                            {"result", simulator.interrupt(static_cast<std::uint8_t>(std::stoul(device, nullptr, 16)))}};
+                                            {"result", simulator.interrupt(static_cast<std::uint8_t>(std::stoul(args[1].str(), nullptr, 16)), count)}};
                                 break;
                             }
                             case Command::UNDOLIMIT: {

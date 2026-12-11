@@ -111,6 +111,19 @@ export default function faullty(ctx) {
         game.close();
       }
     });
+    it('gravity keeps time when Clock ticks arrive together: 48 ticks in one signal drop the piece a row', async () => {
+      const game = await begin(ctx);
+      try {
+        const y = game.word('PY');
+        const tick = await game.client.command('interrupt 20 48');   // a page that fell behind sends the count
+        assert.ok(tick.result, JSON.stringify(tick.error));
+        await game.settle();
+        assert.equal(game.word('PY'), y + 1, 'one row for 48 frames of time, in one frame run');
+      } finally {
+        game.close();
+      }
+    });
+
     it('Start begins a game seeded by the frame counter: the same title wait gives the same first piece', async () => {
       const first = [];
       for (const title of [4, 4, 5, 6, 7]) {

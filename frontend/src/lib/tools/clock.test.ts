@@ -5,29 +5,36 @@ import { createTicker, defaultClockConfig, isHz, readClockConfig } from "@/lib/t
 describe("clock logic", () => {
     it("ticks once per period at 60 Hz, never faster", () => {
         const ticker = createTicker();
-        expect(ticker.due(0, 60)).toBe(false);          // the first look only starts the clock
-        expect(ticker.due(10, 60)).toBe(false);
-        expect(ticker.due(16, 60)).toBe(false);          // 16 ms is less than 16.67
-        expect(ticker.due(17, 60)).toBe(true);
-        expect(ticker.due(20, 60)).toBe(false);
-        expect(ticker.due(34, 60)).toBe(true);           // 17 ms after the last tick
+        expect(ticker.due(0, 60)).toBe(0);              // the first look only starts the clock
+        expect(ticker.due(10, 60)).toBe(0);
+        expect(ticker.due(16, 60)).toBe(0);              // 16 ms is less than 16.67
+        expect(ticker.due(17, 60)).toBe(1);
+        expect(ticker.due(20, 60)).toBe(0);
+        expect(ticker.due(34, 60)).toBe(1);
     });
 
-    it("coalesces every tick that is due after a long pause into one", () => {
+    it("keeps the rest of a period, so 16.6 ms frames still make 60 ticks a second", () => {
+        const ticker = createTicker();
+        let ticks = 0;
+        for (let frame = 0; frame <= 60; frame += 1) ticks += ticker.due(frame * 16.6, 60);
+        expect(ticks).toBe(59);                          // 996 ms: 59 whole periods after the first look
+    });
+
+    it("counts the periods a slow frame spans, and makes a pause one tick", () => {
         const ticker = createTicker();
         ticker.due(0, 60);
-        expect(ticker.due(5000, 60)).toBe(true);
-        expect(ticker.due(5001, 60)).toBe(false);
-        expect(ticker.due(5010, 60)).toBe(false);
-        expect(ticker.due(5018, 60)).toBe(true);
+        expect(ticker.due(50, 60)).toBe(3);              // 50 ms: three periods
+        expect(ticker.due(5000, 60)).toBe(1);            // a pause
+        expect(ticker.due(5010, 60)).toBe(0);
+        expect(ticker.due(5018, 60)).toBe(1);
     });
 
     it("follows a change of frequency from the next look", () => {
         const ticker = createTicker();
         ticker.due(0, 1);
-        expect(ticker.due(900, 1)).toBe(false);
-        expect(ticker.due(1000, 1)).toBe(true);
-        expect(ticker.due(1010, 1000)).toBe(true);
+        expect(ticker.due(900, 1)).toBe(0);
+        expect(ticker.due(1000, 1)).toBe(1);
+        expect(ticker.due(1010, 1000)).toBe(10);
     });
 
     it("accepts whole frequencies from 1 to 1000", () => {

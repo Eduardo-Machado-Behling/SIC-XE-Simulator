@@ -27,7 +27,8 @@ export interface SimulatorTransport {
     /** Replaces the breakpoints; the answer is the resolved addresses, ascending. */
     setBreakpoints(specs: BreakpointSpec[]): Promise<number[]>;
     /** Signals the CPU from a device (hex number): the answer is the pending set and the events that changed it. */
-    interrupt(device: number): Promise<{ pending: number; events: ExecutionEvent[] }>;
+    /** `count` signals at once (a clock's ticks that came due together), 1 to 255. */
+    interrupt(device: number, count?: number): Promise<{ pending: number; events: ExecutionEvent[] }>;
     /** The interval timer decreases after this many executed instructions. */
     timerBase(instructions: number): Promise<ExecutionEvent[]>;
     reset(): Promise<ExecutionEvent[]>;

@@ -364,7 +364,11 @@ bool RdInstruction::execute(ExecutionContext& context, ValueOperand operand) con
         if (context.devices == nullptr || attached == context.devices->attached.end())
             not_connected(device);
         auto bytes = context.registers.read("A");
-        bytes.back() = attached->second.kind == AttachedDevice::Kind::Latch ? attached->second.value : 0;
+        // A latch reads its byte; a clock reads its signals since the last RD, and starts again from 0.
+        // shortcut: Step Back over that RD does not give the count back, like a WD into a latch.
+        bytes.back() = attached->second.value;
+        if (attached->second.kind == AttachedDevice::Kind::Clock)
+            attached->second.value = 0;
         context.registers.write("A", bytes);
         return true;
     }

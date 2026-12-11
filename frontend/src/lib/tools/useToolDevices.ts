@@ -35,29 +35,33 @@ export function useToolDevices(options: {
     tools: ToolInstance[];
     /** The bottom panel is maximised on its Screen tab: keys go to the controllers. */
     maximizedOnScreen: boolean;
+    /** Controller capture (Ctrl+Shift+K): every key goes to the controllers, wherever the focus is. */
+    captured?: boolean;
     /** The events an `interrupt` answered with (PEND changed, an interrupt was taken): show them. */
     onEvents?: (events: ExecutionEvent[]) => void;
 }): ToolDevices {
-    const { simulator, tools, maximizedOnScreen, onEvents } = options;
+    const { simulator, tools, maximizedOnScreen, captured = false, onEvents } = options;
     const [controllerBytes, setControllerBytes] = useState<Record<string, number>>({});
     const [interruptsUnavailable, setInterruptsUnavailable] = useState(false);
 
     const attached = useRef(new Map<number, "latch" | "clock">());
     const loaded = useRef(false);
     const queue = useRef<Promise<void>>(Promise.resolve());
-    const latest = useRef({ tools, maximizedOnScreen });
+    const latest = useRef({ tools, maximizedOnScreen, captured });
     const unavailable = useRef(false);
     const pads = useRef(new Map<string, Pad>());
     const frameId = useRef<number | null>(null);
     const tickers = useRef(new Map<string, ReturnType<typeof createTicker>>());
     const clockCounts = useRef(new Map<string, { ticks: number; recent: number }>());
+    const clockQueued = useRef(new Set<string>());
+    const owedTicks = useRef(new Map<string, number>());
     const [clockStats, setClockStats] = useState<Record<string, { ticks: number; hz: number }>>({});
     const hasClock = tools.some((tool) => tool.kind === "clock");
 
     const eventsRef = useRef(onEvents);
-    useEffect(() => { latest.current = { tools, maximizedOnScreen }; eventsRef.current = onEvents; });
-    const interrupt = useCallback(async (device: number) => {
-        const answer = await simulator.interrupt(device);
+    useEffect(() => { latest.current = { tools, maximizedOnScreen, captured }; eventsRef.current = onEvents; });
+    const interrupt = useCallback(async (device: number, count = 1) => {
+        const answer = await simulator.interrupt(device, count);
         if (answer?.events?.length) eventsRef.current?.(answer.events);
     }, [simulator]);
 
@@ -108,10 +112,22 @@ export function useToolDevices(options: {
             if (!config.enabled || !attached.current.has(config.device)) continue;
             const ticker = tickers.current.get(tool.id) ?? createTicker();
             tickers.current.set(tool.id, ticker);
-            if (!ticker.due(now, config.hz) || unavailable.current) continue;
+            const ticks = unavailable.current ? 0 : ticker.due(now, config.hz);
+            if (ticks === 0) continue;
             const count = clockCounts.current.get(tool.id) ?? { ticks: 0, recent: 0 };
-            clockCounts.current.set(tool.id, { ticks: count.ticks + 1, recent: count.recent + 1 });
-            queue.current = queue.current.then(() => interrupt(config.device)).catch(() => {
+            clockCounts.current.set(tool.id, { ticks: count.ticks + ticks, recent: count.recent + ticks });
+            // While one request is still queued, the new ticks wait and go with the next one: queueing
+            // every frame would grow the queue without bound and delay the Controller behind it. The
+            // backend's clock counts them all, and the program reads the count with RD.
+            owedTicks.current.set(tool.id, Math.min((owedTicks.current.get(tool.id) ?? 0) + ticks, 255));
+            if (clockQueued.current.has(tool.id)) continue;
+            clockQueued.current.add(tool.id);
+            queue.current = queue.current.then(() => {
+                const owed = owedTicks.current.get(tool.id) ?? 0;
+                owedTicks.current.delete(tool.id);
+                clockQueued.current.delete(tool.id);
+                return owed > 0 ? interrupt(config.device, owed) : undefined;
+            }).catch(() => {
                 unavailable.current = true;
                 setInterruptsUnavailable(true);
             });
@@ -166,10 +182,20 @@ export function useToolDevices(options: {
     }, [flush]);
 
     useEffect(() => {
+        // Capture pauses while a dialog (the command palette) has the focus, so it can still be typed in.
+        const capturing = () => latest.current.captured && !document.activeElement?.closest("[role=dialog]");
         const screenActive = () =>
-            latest.current.maximizedOnScreen || (document.activeElement?.closest("[data-bottom-screen]") ?? null) !== null;
+            capturing() || latest.current.maximizedOnScreen || (document.activeElement?.closest("[data-bottom-screen]") ?? null) !== null;
+        // The way out of capture: Ctrl+Shift+K toggles it, Ctrl+Shift+P opens the palette.
+        const exempt = (event: KeyboardEvent) =>
+            (event.ctrlKey || event.metaKey) && event.shiftKey && (event.code === "KeyK" || event.code === "KeyP");
 
         const update = (event: KeyboardEvent, down: boolean) => {
+            if (capturing() && !exempt(event)) {
+                // Every other key belongs to the controllers: nothing else on the page sees it.
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            }
             const active = screenActive();
             for (const tool of latest.current.tools) {
                 if (tool.kind !== "controller") continue;

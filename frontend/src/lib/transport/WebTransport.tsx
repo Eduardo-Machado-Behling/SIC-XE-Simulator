@@ -308,9 +308,9 @@ export class WebTransport implements SimulatorTransport {
         return addresses as number[];
     }
 
-    async interrupt(device: number): Promise<{ pending: number; events: ExecutionEvent[] }> {
+    async interrupt(device: number, count = 1): Promise<{ pending: number; events: ExecutionEvent[] }> {
         const result = await this.send<{ pending?: unknown; events?: unknown }>(
-            `interrupt ${device.toString(16).toUpperCase()}`,
+            `interrupt ${device.toString(16).toUpperCase()}${count > 1 ? ` ${count}` : ""}`,
         );
         if (typeof result?.pending !== "number") throw new TypeError("Invalid interrupt answer from the simulator");
         return { pending: result.pending, events: normalizeExecutionEvents(result.events) };

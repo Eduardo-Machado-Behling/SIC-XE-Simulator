@@ -177,6 +177,12 @@ std::uint32_t SICXE::raise_io(std::uint8_t device) {
     const std::uint32_t pending = register_value("PEND") | bit;
     if (pending != register_value("PEND"))
         m_registerAccessor.write("PEND", Word(pending).to_bytes());
+    // A clock counts its signals (up to 255) until the program reads them with RD: the pending bit
+    // holds one signal, the count says how many came while the program was busy.
+    const auto attached = m_devices.attached.find(device);
+    if (attached != m_devices.attached.end() && attached->second.kind == AttachedDevice::Kind::Clock &&
+        attached->second.value < 255)
+        ++attached->second.value;
     return pending;
 }
 

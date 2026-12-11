@@ -78,7 +78,7 @@ public:
 
     // A device signals the CPU (the console, a tool): the I/O interrupt of its channel becomes pending.
     // The answer holds the pending set and the events that changed it.
-    nlohmann::json interrupt(std::uint8_t device);
+    nlohmann::json interrupt(std::uint8_t device, unsigned count = 1);
 
     // The interval timer's time base: it decreases after this many executed instructions.
     EventBatch timer_base(std::uint32_t instructions);

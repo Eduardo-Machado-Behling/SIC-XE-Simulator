@@ -345,7 +345,7 @@ EventBatch Simulator::input(const std::string& text) {
     return finish(from);
 }
 
-nlohmann::json Simulator::interrupt(std::uint8_t device) {
+nlohmann::json Simulator::interrupt(std::uint8_t device, unsigned count) {
     IArchitecture* arch = m_architectureManager.get();
 
     if (!arch) {
@@ -353,7 +353,9 @@ nlohmann::json Simulator::interrupt(std::uint8_t device) {
     }
 
     const std::size_t from = m_eventManager.size();
-    const std::uint32_t pending = arch->raise_io(device);
+    std::uint32_t pending = 0;
+    for (unsigned i = 0; i < count; ++i)
+        pending = arch->raise_io(device);
     nlohmann::json answer = {{"pending", pending}, {"events", m_eventManager.events_since(from)}};
     m_eventManager.trim();
     return answer;
