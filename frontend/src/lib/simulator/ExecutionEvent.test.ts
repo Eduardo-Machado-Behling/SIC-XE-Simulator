@@ -109,3 +109,26 @@ describe("macroReportFromEvents", () => {
         expect(macroReportFromEvents(normalizeExecutionEvents([{ type: "MemoryCleared" }]))).toBeNull();
     });
 });
+
+describe("ProgramHalted, InputRequested and DeviceWrite events", () => {
+    it("are accepted", () => {
+        expect(normalizeExecutionEvent({ type: "ProgramHalted" })).toEqual({ type: "ProgramHalted" });
+        expect(normalizeExecutionEvent({ type: "InputRequested", device: 241 })).toEqual({
+            type: "InputRequested",
+            device: 241,
+        });
+        expect(normalizeExecutionEvent({ type: "DeviceWrite", device: 5, byte: 79 })).toEqual({
+            type: "DeviceWrite",
+            device: 5,
+            byte: 79,
+        });
+    });
+
+    it("are rejected when a field is out of range", () => {
+        expect(() => normalizeExecutionEvent({ type: "DeviceWrite", device: 5, byte: 256 })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "DeviceWrite", device: 5, byte: -1 })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "DeviceWrite", device: 5 })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "DeviceWrite", device: 256, byte: 1 })).toThrow(TypeError);
+        expect(() => normalizeExecutionEvent({ type: "InputRequested", device: "F1" })).toThrow(TypeError);
+    });
+});

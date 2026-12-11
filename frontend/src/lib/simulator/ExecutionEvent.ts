@@ -10,7 +10,10 @@ export type ExecutionEvent =
     | ProgramClearedEvent
     | ProgramAssembledEvent
     | MacrosExpandedEvent
-    | ProgramLinkedEvent;
+    | ProgramLinkedEvent
+    | ProgramHaltedEvent
+    | InputRequestedEvent
+    | DeviceWriteEvent;
 
 export type InstructionFormat =
     | "format1"
@@ -87,6 +90,24 @@ export interface InstructionFetchedEvent {
     /** The project file of the instruction, when several files were linked. */
     source_file?: string;
     preview?: boolean;
+}
+
+/** The program executed HALT. Sent once. */
+export interface ProgramHaltedEvent {
+    type: "ProgramHalted";
+}
+
+/** An RD is waiting for a byte of `device` (F1 is 241) and no input is queued. */
+export interface InputRequestedEvent {
+    type: "InputRequested";
+    device: number;
+}
+
+/** A WD sent `byte` to `device` (05 is the output). */
+export interface DeviceWriteEvent {
+    type: "DeviceWrite";
+    device: number;
+    byte: number;
 }
 
 export interface InstructionExecutedEvent {
@@ -450,6 +471,14 @@ export function bytesToNumber(bytes: number[]): number {
     return bytes.reduce((value, byte) => value * 256 + byte, 0);
 }
 
+// A device number or a byte: an integer from 0 to 255.
+function byteField(value: unknown, name: string, event: string): number {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 255) {
+        throw new TypeError(`Invalid ${name} in ${event} event`);
+    }
+    return value;
+}
+
 export function normalizeExecutionEvent(raw: unknown): ExecutionEvent {
     if (raw === null || typeof raw !== "object") {
         throw new TypeError("Invalid execution event");
@@ -551,6 +580,16 @@ export function normalizeExecutionEvent(raw: unknown): ExecutionEvent {
             return { type: "MacrosExpanded", details: normalizeMacroReport(event.details) };
         case "ProgramLinked":
             return { type: "ProgramLinked", details: normalizeLinkReport(event.details) };
+        case "ProgramHalted":
+            return { type: "ProgramHalted" };
+        case "InputRequested":
+            return { type: "InputRequested", device: byteField(event.device, "device", "InputRequested") };
+        case "DeviceWrite":
+            return {
+                type: "DeviceWrite",
+                device: byteField(event.device, "device", "DeviceWrite"),
+                byte: byteField(event.byte, "byte", "DeviceWrite"),
+            };
         case "MemoryCleared":
             return { type: "MemoryCleared" };
         case "ProgramCleared":

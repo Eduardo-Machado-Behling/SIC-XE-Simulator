@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ChevronLeft, Eraser, Play, RotateCcw, Search, StepForward } from "lucide-react";
+import { ChevronLeft, Eraser, FastForward, Pause, Play, RotateCcw, Search, StepForward } from "lucide-react";
 
 import { LanguageSwitch, useT } from "@/lib/i18n";
 
@@ -22,6 +22,10 @@ export type TopBarProps = {
     onLinkVariantChange?: (variant: "linker" | "linker-relocator") => void;
     onRun: () => void;
     onStep: () => void;
+    /** A continuous run is going: Step is off and the Continue button reads Pause. */
+    running?: boolean;
+    onContinue?: () => void;
+    onPause?: () => void;
     onReset: () => void;
     onClear: () => void;
     onOpenCommandPalette: () => void;
@@ -36,7 +40,7 @@ const GHOST = "flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs text-zinc
 export function TopBar({
     title, runLabel, loadAddress = "0", loadAddressInvalid = false, onLoadAddressChange,
     linkVariant = "linker", onLinkVariantChange,
-    onRun, onStep, onReset, onClear, onOpenCommandPalette,
+    onRun, onStep, running = false, onContinue, onPause, onReset, onClear, onOpenCommandPalette,
 }: TopBarProps) {
     const t = useT();
     return (
@@ -94,9 +98,20 @@ export function TopBar({
                 <span role="alert" className="text-xs text-red-300">{t("top.loadAddressInvalid")}</span>
             )}
 
-            <button type="button" onClick={onStep} title={t("top.stepHint")} aria-keyshortcuts="F10" className={GHOST}>
+            <button type="button" onClick={onStep} disabled={running} title={t("top.stepHint")} aria-keyshortcuts="F10" className={`${GHOST} disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-transparent disabled:hover:text-zinc-500`}>
                 <StepForward size={14} aria-hidden="true" />
                 {t("top.step")}
+            </button>
+
+            <button
+                type="button"
+                onClick={running ? onPause : onContinue}
+                title={running ? t("top.pauseHint") : t("top.continueHint")}
+                aria-keyshortcuts="F8"
+                className="flex items-center gap-1.5 rounded bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
+            >
+                {running ? <Pause size={14} aria-hidden="true" /> : <FastForward size={14} aria-hidden="true" />}
+                {running ? t("top.pause") : t("top.continue")}
             </button>
 
             <button type="button" onClick={onReset} title={t("top.resetHint")} className={GHOST}>

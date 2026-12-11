@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { eventLines } from "@/components/Console";
+import { deviceText, eventLines } from "@/components/Console";
 import { macroReportFixture } from "@/lib/simulator/macroFixtures";
 
 describe("Console eventLines for MacrosExpanded", () => {
@@ -64,5 +64,28 @@ describe("Console eventLines for ProgramLinked", () => {
 
     it("writes nothing for a single section at address 0, as before the linker existed", () => {
         expect(eventLines({ type: "ProgramLinked", details: report([{ section: "PROG", symbol: "" }], 0) })).toEqual([]);
+    });
+});
+
+describe("Console device events", () => {
+    it("turns a device byte into terminal text", () => {
+        expect(deviceText(0x41)).toBe("A");
+        expect(deviceText(0x20)).toBe(" ");
+        expect(deviceText(0x0a)).toBe("\r\n");
+        expect(deviceText(0x00)).toBe("\r\n");
+        expect(deviceText(0x07)).toBe("<07>");
+        expect(deviceText(0xe7)).toBe("<E7>");
+    });
+
+    it("writes no trace line for output (it is written raw)", () => {
+        expect(eventLines({ type: "DeviceWrite", device: 5, byte: 65 })).toEqual([]);
+    });
+
+    it("reports HALT and a program waiting for input", () => {
+        expect(eventLines({ type: "ProgramHalted" })).toEqual([{ text: "HALT", level: "success" }]);
+        const lines = eventLines({ type: "InputRequested", device: 0xf1 });
+        expect(lines).toHaveLength(1);
+        expect(lines[0].level).toBe("warning");
+        expect(lines[0].text).toContain("F1");
     });
 });

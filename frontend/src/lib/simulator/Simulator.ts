@@ -17,8 +17,11 @@ export class Simulator {
         return this.instance
     }
 
-    public async step(): Promise<ExecutionEvent[]> {
-        return this.transport!.step();
+    public async step(count?: number): Promise<ExecutionEvent[]> {
+        return this.transport!.step(count);
+    }
+    public async input(text: string): Promise<ExecutionEvent[]> {
+        return this.transport!.input(text);
     }
     public async reset(): Promise<ExecutionEvent[]> {
         return this.transport!.reset();

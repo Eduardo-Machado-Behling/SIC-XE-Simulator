@@ -142,7 +142,7 @@ TEST(lda_addressing_modes) {
     m.registerAccessor.write("PC", Word(c.at).to_bytes());
     m.registerAccessor.write("X", Word(c.x).to_bytes());
     m.registerAccessor.write("B", Word(c.b).to_bytes());
-    m.arch.step();
+    m.arch.step(1);
     const std::uint32_t a = Word::from_bytes(m.registerAccessor.read("A")).as_unsigned();
     if (a != 0x123456) std::printf("  (%s: A = 0x%06X)\n", c.name, a);
     CHECK(a == 0x123456);
@@ -150,7 +150,7 @@ TEST(lda_addressing_modes) {
 
   Machine m;  // immediate: the operand is the displacement itself
   m.memory.write(0, {0x01, 0x00, 0x2A});
-  m.arch.step();
+  m.arch.step(1);
   CHECK(Word::from_bytes(m.registerAccessor.read("A")).as_unsigned() == 42);
 }
 
@@ -289,7 +289,7 @@ TEST(reset_after_relocated_load) {
 TEST(fetch_reports_source_file) {
   Machine m;
   m.arch.load_files(twoFiles(), 0x1000);
-  m.arch.step();  // +JSUB SUBB: PC moves into sub.asm
+  m.arch.step(1);  // +JSUB SUBB: PC moves into sub.asm
   const nlohmann::json events = m.events.events_since(0);
   const nlohmann::json* last = nullptr;
   for (const auto& event : events) if (event["type"] == "InstructionFetched" && event.contains("preview")) last = &event;
@@ -316,6 +316,117 @@ TEST(hex_dump_cannot_be_linked) {
   try { m.arch.load_files({{"main.asm", MAIN_SOURCE}, {"dump.hex", ";hex\n4F0000\n"}}, 0); }
   catch (const std::exception& e) { message = e.what(); }
   CHECK(contains(message, "a hex dump cannot be linked"));
+}
+
+
+static int countEvents(const nlohmann::json& events, const char* type) {
+  int n = 0;
+  for (const auto& event : events) if (event["type"] == type) ++n;
+  return n;
+}
+
+// ---------------------------------------------------------------------------
+// step(count): a batch of instructions that stops after HALT.
+TEST(step_count_stops_at_halt) {
+  Machine m;
+  std::string src = "PROG START 0\n LDA #1\n ADD #2\n HALT\n END PROG\n";
+  m.arch.load_file(src);
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(10) == 3);                       // LDA, ADD, HALT, then stops
+  const nlohmann::json ev = m.events.events_since(from);
+  CHECK(countEvents(ev, "ProgramHalted") == 1);
+  CHECK(Word::from_bytes(m.registerAccessor.read("A")).as_unsigned() == 3);
+  const std::size_t after = m.events.size();
+  CHECK(m.arch.step(5) == 0);                        // halted: nothing runs, no events
+  CHECK(m.events.size() == after);
+}
+
+TEST(step_count_runs_exactly_n) {
+  Machine m;
+  std::string src = "PROG START 0\nLOOP J LOOP\n END PROG\n";
+  m.arch.load_file(src);
+  CHECK(m.arch.step(250) == 250);
+}
+
+
+// ---------------------------------------------------------------------------
+// Devices F1 (input) and 05 (output).
+static std::vector<int> bytesWritten(const nlohmann::json& events, int device) {
+  std::vector<int> bytes;
+  for (const auto& event : events)
+    if (event["type"] == "DeviceWrite" && event["device"] == device) bytes.push_back(event["byte"].get<int>());
+  return bytes;
+}
+
+// echo: reads F1 until X'00', writes each byte to 05, then HALT
+static const char* ECHO =
+  "ECHO START 0\nLOOP TD IN\n JEQ LOOP\n RD IN\n COMP #0\n JEQ DONE\n"
+  " WD OUT\n J LOOP\nDONE HALT\nIN BYTE X'F1'\nOUT BYTE X'05'\n END ECHO\n";
+
+TEST(rd_without_input_waits_without_executing) {
+  Machine m; std::string s = ECHO; m.arch.load_file(s);
+  m.arch.step(2);                                    // TD, JEQ (ready, so it falls through)
+  const auto pc = Word::from_bytes(m.registerAccessor.read("PC")).as_unsigned();
+  const std::size_t from = m.events.size();
+  CHECK(m.arch.step(100) == 0);                      // RD with an empty F1: stops
+  const nlohmann::json ev = m.events.events_since(from);
+  CHECK(countEvents(ev, "InputRequested") == 1);
+  CHECK(countEvents(ev, "InstructionExecuted") == 0);
+  CHECK(Word::from_bytes(m.registerAccessor.read("PC")).as_unsigned() == pc);
+}
+
+TEST(echo_writes_input_to_device_05) {
+  Machine m; std::string s = ECHO; m.arch.load_file(s);
+  m.arch.provide_input({'O', 'K', 0x00});
+  const std::size_t from = m.events.size();
+  m.arch.step(1000);
+  const nlohmann::json ev = m.events.events_since(from);
+  CHECK(bytesWritten(ev, 0x05) == (std::vector<int>{'O', 'K'}));
+  CHECK(countEvents(ev, "ProgramHalted") == 1);
+}
+
+TEST(unknown_device_is_an_error) {
+  Machine m; std::string s = "P START 0\n WD D\nD BYTE X'07'\n END P\n"; m.arch.load_file(s);
+  bool threw = false;
+  try { m.arch.step(1); } catch (const std::runtime_error& e) { threw = contains(e.what(), "device 07 is not connected"); }
+  CHECK(threw);
+}
+
+TEST(reset_discards_pending_input) {
+  Machine m; std::string s = ECHO; m.arch.load_file(s);
+  m.arch.provide_input({'X', 0x00});
+  m.arch.reset();
+  m.arch.step(2);
+  CHECK(m.arch.step(100) == 0);                      // waits again: the queue was emptied
+}
+
+// TD, RD and WD on the wrong device: RD on 05 and WD on F1 are errors, and so is TD elsewhere.
+TEST(device_direction_is_checked) {
+  const char* programs[] = {
+    "P START 0\n RD D\nD BYTE X'05'\n END P\n",
+    "P START 0\n WD D\nD BYTE X'F1'\n END P\n",
+    "P START 0\n TD D\nD BYTE X'AB'\n END P\n",
+  };
+  const char* wanted[] = {"device 05 is not connected", "device F1 is not connected", "device AB is not connected"};
+  for (int i = 0; i < 3; ++i) {
+    Machine m; std::string s = programs[i]; m.arch.load_file(s);
+    m.arch.provide_input({'A', 0x00});
+    std::string message;
+    try { m.arch.step(1); } catch (const std::runtime_error& e) { message = e.what(); }
+    CHECK(contains(message, wanted[i]));
+  }
+}
+
+// RD keeps the two upper bytes of A, and WD sends only the rightmost one.
+TEST(rd_and_wd_use_the_rightmost_byte_of_a) {
+  Machine m;
+  std::string s = "P START 0\n +LDA #4660\n RD IN\n WD OUT\n HALT\nIN BYTE X'F1'\nOUT BYTE X'05'\n END P\n";  // 0x001234
+  m.arch.load_file(s);
+  m.arch.provide_input({0xE7, 0x00});
+  const std::size_t from = m.events.size();
+  m.arch.step(10);
+  CHECK(Word::from_bytes(m.registerAccessor.read("A")).as_unsigned() == 0x0012E7);
+  CHECK(bytesWritten(m.events.events_since(from), 0x05) == std::vector<int>{0xE7});
 }
 
 int main(int argc, char** argv) {

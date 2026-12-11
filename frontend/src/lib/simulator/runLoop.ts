@@ -1,0 +1,198 @@
+import type { ExecutionEvent } from "@/lib/simulator/ExecutionEvent";
+import { AUTO_PAUSE_AFTER, stepsDue, type Speed } from "@/lib/simulator/speed";
+
+/** Why a run stopped. "input" is a program waiting for a line on device F1. */
+export type StopReason = "paused" | "halted" | "input" | "error" | "limit";
+
+/** What the events of one response say about the run: HALT, a wait for input, or nothing. */
+export function stopReasonOf(events: ExecutionEvent[]): "halted" | "input" | null {
+    if (events.some((event) => event.type === "ProgramHalted")) return "halted";
+    if (events.some((event) => event.type === "InputRequested")) return "input";
+    return null;
+}
+
+export interface RunLoopDeps {
+    /** Runs `count` instructions on the simulator. */
+    step: (count: number) => Promise<ExecutionEvent[]>;
+    /** The speed, read every frame, so a change applies from the next frame. */
+    speed: () => Speed;
+    /** Shows the events of one response. */
+    apply: (events: ExecutionEvent[]) => void;
+    /** The run ended; `error` is set for "error". */
+    onStop: (reason: StopReason, error?: unknown) => void;
+    /** requestAnimationFrame in the app. */
+    frame: (callback: (now: number) => void) => number;
+    cancelFrame: (id: number) => void;
+}
+
+export interface RunLoop {
+    /** Starts a run. If a Pause is still waiting for its request, the same run goes on. */
+    start(): void;
+    /**
+     * Stops the run. The request in flight is still applied, and no other is sent. Resolves
+     * once no request is out, after `onStop("paused")`. Does nothing when not running.
+     */
+    pause(): Promise<void>;
+    /** Forgets the run without telling anyone; a response that arrives later is dropped. */
+    dispose(): void;
+    readonly running: boolean;
+}
+
+// Sends `step <n>` once per animation frame, n owed by the speed. One request is out at a time.
+export function createRunLoop(deps: RunLoopDeps): RunLoop {
+    let running = false;
+    // Paused while a request is still out: its response is applied, then the run stops.
+    let pausing = false;
+    let inFlight = false;
+    // A response that belongs to an older generation (the run ended, or was disposed) is dropped.
+    let generation = 0;
+    let frameId: number | null = null;
+    let lastFrame: number | null = null;
+    let carry = 0;
+    let executedTotal = 0;
+    let waiters: (() => void)[] = [];
+
+    const settleWaiters = () => {
+        const done = waiters;
+        waiters = [];
+        done.forEach((resolve) => resolve());
+    };
+
+    const cancelPendingFrame = () => {
+        if (frameId !== null) deps.cancelFrame(frameId);
+        frameId = null;
+    };
+
+    const finish = (reason: StopReason, error?: unknown) => {
+        running = false;
+        pausing = false;
+        generation += 1;
+        cancelPendingFrame();
+        deps.onStop(reason, error);
+        settleWaiters();
+    };
+
+    const schedule = () => {
+        frameId = deps.frame(tick);
+    };
+
+    const onResponse = (sent: number, events: ExecutionEvent[]) => {
+        inFlight = false;
+        if (sent !== generation) {
+            settleWaiters();
+            return;
+        }
+        try {
+            deps.apply(events);
+        } catch (error) {
+            finish("error", error);
+            return;
+        }
+
+        const ran = events.filter((event) => event.type === "InstructionExecuted").length;
+        executedTotal += ran;
+        const reason = stopReasonOf(events);
+        if (reason) {
+            finish(reason);
+        } else if (ran === 0) {
+            // Nothing ran and nothing was said: the program had halted before this run.
+            finish("halted");
+        } else if (executedTotal >= AUTO_PAUSE_AFTER) {
+            finish("limit");
+        } else if (pausing) {
+            finish("paused");
+        } else {
+            schedule();
+            settleWaiters();
+        }
+    };
+
+    const onFailure = (sent: number, error: unknown) => {
+        inFlight = false;
+        if (sent !== generation) {
+            settleWaiters();
+            return;
+        }
+        finish("error", error);
+    };
+
+    const send = (count: number) => {
+        inFlight = true;
+        const sent = generation;
+        let request: Promise<ExecutionEvent[]>;
+        try {
+            request = deps.step(count);
+        } catch (error) {
+            request = Promise.reject(error);
+        }
+        request.then(
+            (events) => onResponse(sent, events),
+            (error) => onFailure(sent, error),
+        );
+    };
+
+    function tick(now: number) {
+        frameId = null;
+        if (!running) return;
+
+        const elapsed = lastFrame === null ? 0 : now - lastFrame;
+        lastFrame = now;
+        const due = stepsDue(deps.speed(), elapsed, carry);
+
+        if (inFlight) {
+            // The time keeps running while a request is out: what it owes is kept for the next.
+            carry = due.carry + due.count;
+            schedule();
+            return;
+        }
+        carry = due.carry;
+        if (due.count === 0) {
+            schedule();
+            return;
+        }
+        send(due.count);
+    }
+
+    return {
+        start() {
+            if (running) return;
+            if (pausing) {
+                // Pause, then Continue before the request returned: the run never stopped.
+                pausing = false;
+                running = true;
+                return;
+            }
+            generation += 1;
+            running = true;
+            lastFrame = null;
+            carry = 0;
+            executedTotal = 0;
+            schedule();
+        },
+
+        pause() {
+            if (pausing) return new Promise<void>((resolve) => waiters.push(resolve));
+            if (!running) return Promise.resolve();
+            running = false;
+            if (inFlight) {
+                pausing = true;
+                cancelPendingFrame();
+                return new Promise<void>((resolve) => waiters.push(resolve));
+            }
+            finish("paused");
+            return Promise.resolve();
+        },
+
+        dispose() {
+            running = false;
+            pausing = false;
+            generation += 1;
+            cancelPendingFrame();
+            settleWaiters();
+        },
+
+        get running() {
+            return running;
+        },
+    };
+}

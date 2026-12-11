@@ -67,6 +67,7 @@ vi.mock("@/components/Console", () => ({
             log: (text, level) => { consoleCalls.push(["log", text, level]); },
             writeEvents: (events) => { consoleCalls.push(["writeEvents", events]); },
             clear: () => { consoleCalls.push(["clear"]); },
+            prompt: () => {},
         };
         if (handleRef) handleRef.current = handle;
         return null;

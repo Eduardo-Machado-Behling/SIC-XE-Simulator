@@ -31,6 +31,7 @@ import sync from './suites/sync.js';
 import wsMacros from './suites/ws-macros.js';
 import wsLinker from './suites/ws-linker.js';
 import wsLiterals from './suites/ws-literals.js';
+import wsStep from './suites/ws-step.js';
 
 const ctx = { server: null, api: null };
 
@@ -77,6 +78,7 @@ storageLimits();
 wsMacros(ctx);
 wsLinker(ctx);
 wsLiterals(ctx);
+wsStep(ctx);
 defaultSources(ctx);
 
 describe('coverage of the OpenAPI document', () => {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <sstream>
 #include <string>
@@ -37,7 +38,12 @@ public:
     // Clears loaded memory/program metadata and resets the architecture state.
     virtual void clear() = 0;
 
-    virtual void step() = 0;
+    // Executes up to `count` instructions. It stops early after HALT, or before an RD that
+    // is waiting for input. Returns the number of instructions executed.
+    virtual std::size_t step(std::size_t count) = 0;
+
+    // Queues bytes for the input device; RD reads them in order.
+    virtual void provide_input(const std::vector<std::uint8_t>& bytes) = 0;
 
     virtual std::vector<ExecutionEvent> consume_events() = 0;
 

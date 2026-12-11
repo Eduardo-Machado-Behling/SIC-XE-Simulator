@@ -5,6 +5,8 @@ import { ArchitectureInfo } from "@/lib/simulator/ArchitectureInfo";
 import type { AssemblyLiteral, AssemblySymbol, LinkerTraceStep, LinkReport, MacroReport } from "@/lib/simulator/ExecutionEvent";
 import RegisterTable, { RegisterState } from "@/components/RegisterTable";
 import MemoryTable from "@/components/MemoryTable";
+import { SpeedPanel } from "@/components/SpeedPanel";
+import type { Speed } from "@/lib/simulator/speed";
 import SymbolTable from "@/components/SymbolTable";
 import { MacroView } from "@/components/MacroView";
 import { LinkerView } from "@/components/LinkerView";
@@ -32,9 +34,11 @@ export interface ArchProps {
     onSelectLine?: (target: TraceLine) => void;
     linked?: LinkReport | null;
     onSelectLinkStep?: (step: LinkerTraceStep) => void;
+    speed: Speed;
+    onSpeedChange: (speed: Speed) => void;
 }
 
-export function ExecutionView({ arch, registers, memory, memorySize, pc, changedMemory, changedRegisters, changeRevision, consumedMemory, symbols, literals = null, macros = null, onSelectExpansion, selectedExpansion = null, onSelectLine, linked = null, onSelectLinkStep }: ArchProps) {
+export function ExecutionView({ arch, registers, memory, memorySize, pc, changedMemory, changedRegisters, changeRevision, consumedMemory, symbols, literals = null, macros = null, onSelectExpansion, selectedExpansion = null, onSelectLine, linked = null, onSelectLinkStep, speed, onSpeedChange }: ArchProps) {
     const t = useT();
     const [selectedTab, setSelectedTab] = useState("cpu");
 
@@ -71,6 +75,7 @@ export function ExecutionView({ arch, registers, memory, memorySize, pc, changed
             label: "CPU",
             content: (
                 <div className="flex h-full min-h-0 w-full flex-col">
+                    <SpeedPanel speed={speed} onChange={onSpeedChange} />
                     <RegisterTable label={t("cpu.registers")} registers={registers} changedRegisters={changedRegisters} changeRevision={changeRevision} />
                     <Separator></Separator>
 

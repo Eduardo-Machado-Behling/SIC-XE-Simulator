@@ -11,7 +11,10 @@ export interface SimulatorTransport {
     connect(): Promise<void>;
     disconnect(): void;
 
-    step(): Promise<ExecutionEvent[]>;
+    /** Runs `count` instructions (one when omitted); stops early at HALT or an RD that waits for input. */
+    step(count?: number): Promise<ExecutionEvent[]>;
+    /** Gives the program one line for device F1 (an empty line is allowed). */
+    input(text: string): Promise<ExecutionEvent[]>;
     reset(): Promise<ExecutionEvent[]>;
     clear(): Promise<ExecutionEvent[]>;
 
