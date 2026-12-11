@@ -35,7 +35,7 @@ function write<T>(kind: string, projectId: string, scope: StoredScope, presets: 
 }
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-const byName = <T>(a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
 
 /** Built-ins first, then this project's, then the global ones, each alphabetical. */
 export function listPresets<T>(kind: string, projectId: string, builtins: Preset<T>[]): Preset<T>[] {
