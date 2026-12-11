@@ -33,9 +33,13 @@ struct Symbol {
   int column;
 };
 
+// A literal's hidden symbol starts with '=': no identifier can, so it never collides.
+bool isHiddenName(const std::string& name) { return !name.empty() && name.front() == '='; }
+
 void collectReferences(const ExprPtr& expr, std::vector<SymbolReference>& out, int line) {
   if (!expr) return;
   if (expr->kind == ExprNode::Kind::Symbol) {
+    if (isHiddenName(expr->name)) return;
     out.push_back({expr->name, line, expr->column, static_cast<int>(expr->name.size())});
     return;
   }
@@ -97,6 +101,7 @@ class Engine {
   }
 
   AssemblyResult run() {
+    placeLiteralPools();
     pass1();
     checkExtdefs();
     pass2();
@@ -114,6 +119,7 @@ class Engine {
     r.info.relocations = std::move(sects_[0].relocs);
     for (const Section& section : sects_) {
       for (const auto& [_, s] : section.symbols) {
+        if (isHiddenName(s.name)) continue;
         r.info.symbols.emplace(s.name, s.value.value);  // a name defined in two sections shows the first
         r.info.symbolDefinitions.push_back(
             {s.name, s.value.value, s.line, s.column, static_cast<int>(s.name.size())});
@@ -123,6 +129,8 @@ class Engine {
       collectReferences(st.expr, r.info.symbolReferences, st.line);
       for (const DataItem& item : st.items)
         collectReferences(item.expr, r.info.symbolReferences, st.line);
+      if (st.literalPool && st.valid && !st.bytes.empty())
+        r.info.literals.push_back({st.literalText, st.bytes, st.address, st.section, st.line});
       if (st.valid && st.inst && !st.bytes.empty() && st.section == 0) {
         r.info.instructionSourceMap.push_back({
             static_cast<std::size_t>(st.address), st.bytes.size(), st.line});
@@ -143,6 +151,60 @@ class Engine {
  private:
   // ======================= helpers =========================================
   Section& cur() { return sects_[cur_]; }
+
+  // Beck 2.3.1. Names each literal use after the pool it will land in, and adds one synthetic
+  // BYTE per distinct literal at every pool position: after LTORG, before CSECT and END, and
+  // at the end of the file. Pass 1 and 2 then treat a literal as a label of that BYTE.
+  void placeLiteralPools() {
+    std::vector<Statement> out;
+    out.reserve(stmts_.size());
+    struct Pending { std::string text; std::vector<byte_t> bytes; std::string name; };
+    std::vector<Pending> pending;
+    int pool = 0;
+    auto flush = [&](int line) {
+      for (const Pending& p : pending) {
+        Statement st;
+        st.line = line;
+        st.source = "*       " + p.text;
+        st.label = p.name;
+        st.labelCol = 1;
+        st.mnemonic = "BYTE";
+        st.mnemonicCol = 9;
+        st.operandCol = 9;
+        st.directive = DirectiveKind::Byte;
+        st.items.push_back(DataItem{true, p.bytes, nullptr});
+        st.literalText = p.text;
+        st.literalPool = true;
+        out.push_back(std::move(st));
+      }
+      if (!pending.empty()) ++pool;
+      pending.clear();
+    };
+    for (Statement& st : stmts_) {
+      const bool closes = st.directive == DirectiveKind::Csect || st.directive == DirectiveKind::End;
+      if (closes) flush(st.line);
+      if (!st.literalText.empty()) {
+        // The name carries the bytes in hex, so a case-insensitive symbol table keeps =C'a' and =C'A' apart.
+        std::string key = st.literalText.substr(0, 2);
+        char digits[4];
+        for (byte_t b : st.literalBytes) { std::snprintf(digits, sizeof digits, "%02X", b); key += digits; }
+        const std::string name = key + "#" + std::to_string(pool);
+        const bool known = std::any_of(pending.begin(), pending.end(), [&](const Pending& p) { return p.name == name; });
+        if (!known) pending.push_back({st.literalText, st.literalBytes, name});
+        st.expr = [&] {
+          auto node = std::make_shared<ExprNode>(*st.expr);
+          node->name = name;
+          return ExprPtr(node);
+        }();
+      }
+      const bool ltorg = st.directive == DirectiveKind::Ltorg;
+      const int line = st.line;
+      out.push_back(std::move(st));
+      if (ltorg) flush(line);
+    }
+    flush(out.empty() ? 1 : out.back().line);
+    stmts_ = std::move(out);
+  }
 
   // An EXTDEF symbol must be defined by the end of its own section.
   void checkExtdefs() {
@@ -175,6 +237,7 @@ class Engine {
     out.mods = section.mods;
     out.fixedFieldLines = section.fixedLines;
     for (const auto& [_, symbol] : section.symbols) {
+      if (isHiddenName(symbol.name)) continue;
       out.symbols[symbol.name] = symbol.value.value;
       if (!symbol.value.relocatable()) out.absoluteSymbols.insert(symbol.name);
     }
@@ -396,6 +459,7 @@ class Engine {
       }
       case DirectiveKind::Base:
       case DirectiveKind::Nobase:
+      case DirectiveKind::Ltorg:
         defineLabel(st, Value{cur().lc, 1});
         break;
       case DirectiveKind::Equ:

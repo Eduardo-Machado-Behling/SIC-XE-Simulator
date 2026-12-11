@@ -112,6 +112,7 @@ LinkResult link(std::vector<LinkInput> inputs, const LinkOptions& options) {
         out.trace.push_back({LinkStep::Pass::One, symbol + " = " + hex6(address), in.file, section.startLine, address, 0, 0, symbol});
       }
       for (const auto& [symbol, value] : section.symbols) {
+        if (!symbol.empty() && symbol.front() == '=') continue;  // a literal's hidden name
         const bool relative = section.absoluteSymbols.count(symbol) == 0;
         out.symbols.push_back({name, symbol, in.file, relative ? static_cast<std::int64_t>(base) + value : value, relative});
       }

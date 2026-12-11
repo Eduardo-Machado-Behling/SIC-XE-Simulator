@@ -482,8 +482,9 @@ static std::string readData(const char* name) {
   return text.str();
 }
 
-TEST(beck_fig2_17_records) {
-  const auto r = Assembler().assembleDetailed(readData("beck_fig2_15.asm"));
+// Beck's Fig. 2.15 (a data file) must assemble to exactly the records of Fig. 2.17.
+static void checkBeckFig217(const std::string& file) {
+  const auto r = Assembler().assembleDetailed(readData(file.c_str()));
   for (const auto& d : r.info.diagnostics) std::printf("  (%s)\n", d.toString().c_str());
   CHECK(r.ok());
   const std::vector<std::string> got = beckRecords(renderObjectText(r.object).text);
@@ -498,6 +499,78 @@ TEST(beck_fig2_17_records) {
     if (got[i] != want[i]) std::printf("  record %zu\n   got  %s\n   want %s\n", i + 1, got[i].c_str(), want[i].c_str());
     CHECK(got[i] == want[i]);
   }
+}
+
+TEST(beck_fig2_17_records) { checkBeckFig217("beck_fig2_15.asm"); }
+
+// T5: the same program with Beck's real literals and LTORG gives the same records.
+TEST(beck_fig2_15_literals_matches_fig2_17) { checkBeckFig217("beck_fig2_15_literals.asm"); }
+
+TEST(literal_pool_at_end) {   // T5
+  const auto r = Assembler().assembleDetailed(
+      "P START 0\n LDA =C'EOF'\n LDA =X'05'\n LDA =c'EOF'\n END P\n");
+  CHECK(r.ok());
+  const std::vector<int> want = {0x03, 0x20, 0x06, 0x03, 0x20, 0x06, 0x03, 0x20, 0x00, 0x45, 0x4F, 0x46, 0x05};
+  CHECK(r.memory.byteCount() == want.size());
+  for (std::size_t a = 0; a < want.size(); ++a) CHECK(r.memory.read(a) == std::optional<byte_t>(want[a]));
+  CHECK(r.info.literals.size() == 2);
+  if (r.info.literals.size() == 2) {
+    CHECK(r.info.literals[0].text == "=C'EOF'" && r.info.literals[0].address == 9);
+    CHECK(r.info.literals[1].text == "=X'05'" && r.info.literals[1].address == 12);
+  }
+  for (const auto& [name, _] : r.info.symbols) CHECK(name.empty() || name[0] != '=');
+}
+
+TEST(ltorg_places_pool_and_reuses_after) {   // T5, Review Focus 2
+  const auto r = Assembler().assembleDetailed("P START 0\n LDA =X'05'\n LTORG\n LDA =X'05'\n END P\n");
+  CHECK(r.ok());
+  const std::vector<int> want = {0x03, 0x20, 0x00, 0x05, 0x03, 0x20, 0x00, 0x05};
+  CHECK(r.memory.byteCount() == want.size());
+  for (std::size_t a = 0; a < want.size(); ++a) CHECK(r.memory.read(a) == std::optional<byte_t>(want[a]));
+  CHECK(r.info.literals.size() == 2);
+  if (r.info.literals.size() == 2) CHECK(r.info.literals[0].address == 3 && r.info.literals[1].address == 7);
+}
+
+TEST(literal_pool_per_control_section) {   // T5, Review Focus 3
+  const auto r = Assembler().assembleDetailed("SA START 0\n LDA =X'01'\nSB CSECT\n LDA =X'01'\n END\n");
+  CHECK(r.ok());
+  CHECK(r.object.sections.size() == 2);
+  for (const auto& section : r.object.sections) {
+    CHECK(section.text.size() == 1 && section.text[0].address == 0);
+    if (section.text.size() == 1) CHECK((section.text[0].bytes == std::vector<std::uint8_t>{0x03, 0x20, 0x00, 0x01}));
+  }
+  CHECK(r.info.literals.size() == 2);
+  if (r.info.literals.size() == 2) CHECK(r.info.literals[0].section == 0 && r.info.literals[1].section == 1);
+}
+
+TEST(format4_literal_gets_m_record) {   // T5, Review Focus 4
+  const auto r = Assembler().assembleDetailed("SA START 0\n +LDA =X'05'\n END SA\n");
+  CHECK(r.ok());
+  bool found = false;
+  for (const auto& record : beckRecords(renderObjectText(r.object).text))
+    if (record.rfind("M00000105", 0) == 0) found = true;
+  CHECK(found);
+  CHECK(r.info.literals.size() == 1);
+  if (r.info.literals.size() == 1) CHECK(r.info.literals[0].address == 4);
+}
+
+TEST(literal_without_end) {   // T5, Review Focus 5
+  const auto r = Assembler().assembleDetailed("P START 0\n LDA =X'05'\n");
+  bool warned = false;
+  for (const auto& d : r.info.diagnostics) if (d.message.find("Missing END directive") != std::string::npos) warned = true;
+  CHECK(warned);
+  CHECK(r.ok());
+  CHECK(r.info.literals.size() == 1);
+  if (r.info.literals.size() == 1) CHECK(r.info.literals[0].address == 3);
+}
+
+TEST(literal_errors) {   // T5
+  CHECK(hasError(" LDA #=X'05'\n END\n", "A literal cannot be immediate or indirect"));
+  CHECK(hasError(" LDA @=X'05'\n END\n", "A literal cannot be immediate or indirect"));
+  for (const char* line : {" WORD =X'05'", " BYTE =X'05'", "L EQU =X'05'", " BASE =X'05'"})
+    CHECK(hasError(std::string(line) + "\n END\n", "A literal can only be an instruction operand"));
+  CHECK(hasError(" LDA =Z'01'\n END\n", "Malformed literal"));
+  CHECK(hasError(" LDA =C''\n END\n", "Malformed literal"));
 }
 
 TEST(extref_in_format3_suggests_plus) {
