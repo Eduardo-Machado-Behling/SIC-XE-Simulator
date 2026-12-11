@@ -26,6 +26,13 @@
 - Commit messages follow the repo style (`[Feat]: …`, `[Test]: …`), with **no Co-Authored-By line**.
 - `normalizeExecutionEvent` throws on unknown event types. So between Task 1 and Task 3, a Step that reaches HALT fails in the app. **Tasks 1–3 go into master together**: keep them on one branch and don't deploy in between.
 
+## Baseline (pre-flight, 2026-12-10)
+
+- CTest: 135/135 pass (`ctest --test-dir backend/build --output-on-failure`). Build one target with `cmake --build backend/build --target <sicxe_load_tests|sicxe_macro_tests|sicxe_linker_tests|sic-xe_tests|api>`.
+- API tests: 148/148 pass (`cd backend/tests/api && API_TEST_PORTS=18440-18449 npm test`).
+- Frontend: 276/276 (`cd frontend && npm test`). `EditorPage.linker.test.tsx` (rename test, line 255) is flaky under load: if only it fails, re-run that file alone (`npx vitest run src/components/EditorPage.linker.test.tsx`) before treating it as a failure.
+- Lint: `npm run lint` already fails with **1 error** (`EditorPage.tsx:252`, `react-hooks/set-state-in-effect`) and 2 warnings (unused imports in `src/app/editor/[projectId]/page.tsx`). "Lint passes" in this plan means **no new errors or warnings beyond these**. Do not fix them here.
+
 ## Review Focus
 
 1. **An endless loop at MAX** (`LOOP J LOOP`): the page stays responsive, Pause stops it within a frame, and it pauses on its own after 1,000,000 instructions. Test in Task 6.
@@ -97,7 +104,7 @@ Expected: all pass. The existing single-step callers now pass 1.
   - `step 0` and `step 10001` return an error whose message is "step count must be between 1 and 10000";
   - plain `step` still works.
 
-Run: `cd backend/tests/api && npm test` (backend running, as the existing suites require). Expected: PASS.
+Run: `cmake --build backend/build && cd backend/tests/api && API_TEST_PORTS=18440-18449 npm test` (the suite starts its own `backend/bin/api.exe`, so rebuild first; no server needs to be running). Expected: PASS, 148 + the new tests.
 
 - [ ] **Step 6: Commit** `[Feat]: Step several instructions per command and report HALT`
 
@@ -186,7 +193,7 @@ Helper: `static std::vector<int> bytesWritten(const nlohmann::json& events, int 
   - `input` with no text sends only X'00' (the echo halts with no output);
   - `input ç` is accepted as 0xE7, and `input €` returns "input must be Latin-1".
 
-  Run: `cd backend/tests/api && npm test`. Expected: PASS.
+  Run: `cmake --build backend/build && cd backend/tests/api && API_TEST_PORTS=18440-18449 npm test` (the suite starts its own `backend/bin/api.exe`, so rebuild first; no server needs to be running). Expected: PASS.
 
 - [ ] **Step 6: Commit** `[Feat]: Connect RD, WD and TD to devices F1 and 05`
 
@@ -370,5 +377,5 @@ export function createRunLoop(deps: {
 - [ ] **Step 2: Run and check they fail.**
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run and check they pass**, then `npm test`, `npm run lint`, and the backend `ctest` once more.
-- [ ] **Step 5: Manual check in the app** (backend and frontend running): load the echo program from Task 2 as a project file, press Continue, type `OLA` and Enter. Expected: `OLA` is printed, then the halt line. Repeat at speeds 1, 100 and MAX, and press Pause during an endless loop.
+- [ ] **Step 5: Manual check in the app.** Start the backend with `PORT=8081 HOST=127.0.0.1 backend/bin/api.exe` and the frontend with `cd frontend && npx next dev -p 3001` (not `npm run dev`, which regenerates the orval client first), open http://localhost:3001, and stop both servers when done: load the echo program from Task 2 as a project file, press Continue, type `OLA` and Enter. Expected: `OLA` is printed, then the halt line. Repeat at speeds 1, 100 and MAX, and press Pause during an endless loop.
 - [ ] **Step 6: Commit** `[Feat]: Read RD input from the terminal`
