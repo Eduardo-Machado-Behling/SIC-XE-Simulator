@@ -33,13 +33,15 @@ export const DEFAULT_INTERRUPTS_SOURCE = `. SIC/XE interrupt tour. Read it from 
 .      (the CPU tab sets how many instructions make one tick).
 .   3. SVC 3 calls the class I handler, which writes [SVC 3] with WD.
 .   4. The main loop counts in COUNT until something interrupts it.
-.   5. Type a line in the terminal: it signals channel F. The class IV
+.   5. Type  input OK  in the terminal while the program runs: the line
+.      is sent to device F1 and signals channel F. The class IV
 .      handler reads the line with RD and writes it back with WD.
-.      You can also type: interrupt F1
+.      (A bare  interrupt F1  signals the channel without a line: the
+.      handler's RD then waits, and the F1 prompt takes the line.)
 .   6. When the timer reaches 0 the class III handler writes [TIMER]
 .      and stops the machine with HALT.
 .
-. Expected output with the line OK typed after the service call:
+. Expected output after  input OK  is typed during the run:
 .   [SVC 3]
 .   OK
 .   [TIMER]
