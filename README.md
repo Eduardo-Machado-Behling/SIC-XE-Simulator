@@ -9,6 +9,7 @@ Web-based SIC/XE simulator with a **C++ backend** and **Next.js frontend**.
 - Henrique Osorio Brayer
 - Mauricio Raniere Tavares Leitzke
 - Felipe Moura Goulart
+- Agatha Scarton
 
 ## Requirements
 
